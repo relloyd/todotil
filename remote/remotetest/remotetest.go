@@ -310,6 +310,15 @@ func (s *suite) longPoll(t *testing.T) {
 	assert.Empty(t, p.Txs)
 	assert.GreaterOrEqual(t, time.Since(start), 900*time.Millisecond, "waits until wait is up")
 
+	// A client ahead of the server (after a restore from backup) is told
+	// at once, not when the wait is up.
+	start = time.Now()
+	p, err = c.Read(ctx, cx.ID, 5, 0, 10*time.Second)
+	require.NoError(t, err)
+	assert.Empty(t, p.Txs)
+	assert.Equal(t, uint64(0), p.Head)
+	assert.Less(t, time.Since(start), 3*time.Second, "answers at once when after is beyond the head")
+
 	type result struct {
 		p   remote.TxPage
 		err error

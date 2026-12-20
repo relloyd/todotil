@@ -438,7 +438,10 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, p Principal) {
 			left = 0
 		default:
 		}
-		if len(txs) > 0 || left <= 0 {
+		// after beyond the head means the client holds history this server
+		// doesn't (say, the server was restored from a backup): answer at
+		// once, so it finds out now rather than when the wait is up.
+		if len(txs) > 0 || left <= 0 || after > head {
 			more := len(txs) > limit
 			if more {
 				txs = txs[:limit]

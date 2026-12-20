@@ -245,6 +245,9 @@ is opaque to the server.
 - `wait` (seconds, up to `limits.wait_seconds`) makes this a **long poll**.
   With nothing after `N`, the server holds the request until a transaction
   arrives or the time is up. It then answers `{"head": N, "txs": [], "more": false}`.
+- If `N` is beyond the head, the server answers at once with its `head`.
+  A client then knows it holds history the server doesn't (a server
+  restored from a backup), drops its copy and reads again from the start.
 - 410 `compacted` with `{"snapshot_seq": S}` if the server no longer holds
   history after `N`. Servers should keep full history; this exists so they
   can decide not to.

@@ -2,7 +2,10 @@ package ui
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,29 +13,49 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/relloyd/todotil/internal/boards"
 	"github.com/relloyd/todotil/internal/config"
+	"github.com/relloyd/todotil/internal/remotelog"
 	"github.com/relloyd/todotil/internal/store"
 	"github.com/relloyd/todotil/todo"
 )
 
-// Open loads a context's board from its data directory and returns a
-// service over it, its log and any warnings worth showing.
-func Open(p config.Paths, s config.Settings) (*todo.Service, *store.Log, []string, error) {
-	log, loaded, err := store.Open(p.Data())
+// Opened is a context loaded for the TUI.
+type Opened struct {
+	Service *todo.Service
+	// Log is the local file log, for backups: the data of a local context,
+	// the mirror of a remote one.
+	Log *store.Log
+	// Remote is set for a remote context; its background reader is running.
+	Remote   *remotelog.Log
+	Warnings []string
+}
+
+// Open loads context cx under home and returns a service over it. A remote
+// context starts reading from its server in the background; if the server
+// can't be reached it opens read-only from its mirror, with a warning.
+func Open(home config.Paths, cx config.Context, s config.Settings) (Opened, error) {
+	o, err := boards.Open(context.Background(), home, cx, boards.Options{Getenv: os.Getenv})
 	if err != nil {
-		return nil, nil, nil, err
+		return Opened{}, err
 	}
-	var warnings []string
-	if loaded.Skipped > 0 {
-		warnings = append(warnings, fmt.Sprintf("skipped %d unreadable line(s) in %s", loaded.Skipped, p.Data()))
+	out := Opened{Log: o.Store, Remote: o.Remote}
+	if o.Skipped > 0 {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("skipped %d unreadable line(s) in %s", o.Skipped, home.For(cx).Data()))
+	}
+	if o.Remote != nil {
+		if st := o.Remote.Status(); !st.Online {
+			out.Warnings = append(out.Warnings, st.Err.Error())
+		}
+		go o.Remote.Run(context.Background()) // until the app exits
 	}
 	board := todo.NewBoard()
-	for _, e := range loaded.Events {
+	for _, e := range o.Events {
 		board.Replay(e)
 	}
-	svc := todo.NewService(board, log, s.UndoDepth)
-	svc.AddAtTop = s.NewItemsAtTop
-	return svc, log, warnings, nil
+	out.Service = todo.NewService(board, o.Log, s.UndoDepth)
+	out.Service.AddAtTop = s.NewItemsAtTop
+	return out, nil
 }
 
 // boardState is everything that belongs to one context while another is on
@@ -40,6 +63,7 @@ func Open(p config.Paths, s config.Settings) (*todo.Service, *store.Log, []strin
 type boardState struct {
 	service       *todo.Service
 	log           *store.Log
+	remote        *remotelog.Log
 	paths         config.Paths
 	tab           tab
 	historyFilter todo.HistoryFilter
@@ -51,13 +75,13 @@ type boardState struct {
 
 func (m *Model) saveBoard() *boardState {
 	return &boardState{
-		service: m.Service, log: m.Log, paths: m.Paths, tab: m.tab, historyFilter: m.historyFilter,
+		service: m.Service, log: m.Log, remote: m.Remote, paths: m.Paths, tab: m.tab, historyFilter: m.historyFilter,
 		filters: m.filters, cursor: m.cursor, offset: m.offset, jumps: m.jumps,
 	}
 }
 
 func (m *Model) restoreBoard(b *boardState) {
-	m.Service, m.Log, m.Paths = b.service, b.log, b.paths
+	m.Service, m.Log, m.Remote, m.Paths = b.service, b.log, b.remote, b.paths
 	m.tab, m.historyFilter = b.tab, b.historyFilter
 	m.filters, m.cursor, m.offset, m.jumps = b.filters, b.cursor, b.offset, b.jumps
 	// Settings may have changed while this board was in the background.
@@ -129,11 +153,11 @@ func (m *Model) switchContext(name string) tea.Cmd {
 	var warnings []string
 	if !ok {
 		paths := m.home().For(m.contexts[i])
-		svc, log, w, err := Open(paths, m.Settings)
+		o, err := Open(m.home(), m.contexts[i], m.Settings)
 		if err != nil {
 			return m.fail(err)
 		}
-		next, warnings = &boardState{service: svc, log: log, paths: paths}, w
+		next, warnings = &boardState{service: o.Service, log: o.Log, remote: o.Remote, paths: paths}, o.Warnings
 	}
 	m.filters[m.tab].stop()
 	m.boards[m.Context] = m.saveBoard()
@@ -314,4 +338,21 @@ func (m *Model) contextBadge() string {
 		colour = c.Accent
 	}
 	return m.st.badgeBase.Background(lipgloss.Color(colour)).Render(c.Name)
+}
+
+// offlineBadge marks a remote context whose server can't be reached, where
+// changes are refused until it's back.
+func (m *Model) offlineBadge() string {
+	if m.Remote == nil {
+		return ""
+	}
+	st := m.Remote.Status()
+	if st.Online {
+		return ""
+	}
+	label := "offline: read-only"
+	if errors.Is(st.Err, remotelog.ErrSignIn) {
+		label = "signed out: read-only"
+	}
+	return m.st.badgeBase.Background(lipgloss.Color(m.st.pal.Warn)).Render(label)
 }

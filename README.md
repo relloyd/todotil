@@ -92,11 +92,46 @@ todotil import personal.jsonl --context copy   # into an empty context
 
 `todotil context rm NAME` only forgets a context: its files stay on disk.
 
-## Running a sync server
+## Syncing between machines
 
-Sharing contexts between machines is being built. Its protocol is in
-[docs/design/remote-protocol.md](docs/design/remote-protocol.md). The
-server half ships now. Signing a client in to it comes in a later release.
+A context can live on a server instead of on one computer. Every machine
+signed in to the server sees the same board, and agents on any of them
+can claim items without ever getting the same one. The server can be the
+built-in `todotil serve` or any other that speaks the protocol in
+[docs/design/remote-protocol.md](docs/design/remote-protocol.md).
+
+```sh
+todotil login todo.example.com                   # browser sign-in, where the server offers it
+todotil login todo.example.com --token-stdin     # or paste a token made on the server
+todotil context new work --remote todo.example.com            # create a context there
+todotil context list --remote todo.example.com                # on another machine: what's there
+todotil context new work --remote todo.example.com --id work  # ...and add it
+todotil status                                   # the context in use, and each sign-in
+todotil logout todo.example.com                  # revoke this machine's token
+```
+
+To move a local context's items to a server, export them, then import
+them into a new, empty remote context:
+
+```sh
+todotil export --context personal > personal.jsonl
+todotil context new personal-sync --remote todo.example.com
+todotil import personal.jsonl --context personal-sync
+```
+
+- Tokens go in the OS keychain where there is one, and otherwise in
+  `credentials.toml` (mode 0600). Set `TODOTIL_KEYCHAIN=off` to skip the
+  keychain.
+- Each machine keeps a mirror of the server's history in the context's
+  folder, shared by the app and every agent on that machine. Startup reads
+  from it, and only new changes are downloaded.
+- When the server can't be reached, the header shows **offline: read-only**.
+  The board stays readable, changes are refused until the server is back,
+  and agents get exit code 9 (8 when they need a sign-in).
+- Versions of todotil older than this one don't know remote contexts, and
+  would open such a context as a new, empty local one.
+
+### Running a server
 
 ```sh
 todotil serve token new laptop       # prints a token once; only its hash is kept
@@ -125,6 +160,8 @@ client shares one limit on failed sign-ins.
 | `contexts.toml` | the list of contexts, once you add one |
 | `contexts/<name>/` | each further context's `data/`, `backups/` and draft |
 | `last-context` | the context the app reopens in |
+| `contexts/<name>/mirror/` | a remote context's copy of the server's history (a cache, safe to delete) |
+| `credentials.toml` | server sign-ins, and their tokens where there's no keychain |
 | `server/data/`, `server/tokens` | `todotil serve`'s contexts and token hashes |
 
 See [AGENTS.md](AGENTS.md) for architecture and development notes.

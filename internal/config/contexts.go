@@ -27,7 +27,15 @@ type Context struct {
 	// Accent optionally colours the context's name in the TUI header, as a
 	// hex colour ("#3fb950") or an ANSI number ("2").
 	Accent string `toml:"accent,omitempty"`
+	// Remote is the API URL of the server that holds the context, and
+	// RemoteID the server's ID for it. Both are empty for a local context.
+	// A remote context keeps only a mirror of the server in its dir.
+	Remote   string `toml:"remote,omitempty"`
+	RemoteID string `toml:"remote_id,omitempty"`
 }
+
+// IsRemote reports whether a server holds the context.
+func (c Context) IsRemote() bool { return c.Remote != "" }
 
 // Contexts is the content of contexts.toml.
 type Contexts struct {
@@ -113,6 +121,18 @@ func (cs *Contexts) Add(name string) (Context, error) {
 	return c, nil
 }
 
+// AddRemote registers a context held by a server: api is its API URL and
+// id the server's ID for it. Its directory holds the local mirror.
+func (cs *Contexts) AddRemote(name, api, id string) (Context, error) {
+	c, err := cs.Add(name)
+	if err != nil {
+		return c, err
+	}
+	c.Remote, c.RemoteID = api, id
+	cs.List[len(cs.List)-1] = c
+	return c, nil
+}
+
 // Rename changes a context's name. Its directory stays where it is, so
 // running processes and backups keep working.
 func (cs *Contexts) Rename(from, to string) error {
@@ -181,6 +201,12 @@ func (cs Contexts) validate() error {
 		d := filepath.Clean(filepath.FromSlash(c.Dir))
 		if c.Dir == "" || filepath.IsAbs(d) || d == ".." || strings.HasPrefix(d, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("context %q: dir must be a path inside the app home, got %q", c.Name, c.Dir)
+		}
+		if (c.Remote == "") != (c.RemoteID == "") {
+			return fmt.Errorf("context %q: remote and remote_id go together", c.Name)
+		}
+		if c.Remote != "" && d == "." {
+			return fmt.Errorf("context %q: a remote context needs a dir of its own for its mirror", c.Name)
 		}
 		if dirs[d] {
 			return fmt.Errorf("context %q shares its dir %q with another context", c.Name, c.Dir)

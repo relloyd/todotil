@@ -12,6 +12,7 @@ import (
 
 	"github.com/relloyd/todotil/internal/config"
 	"github.com/relloyd/todotil/internal/links"
+	"github.com/relloyd/todotil/internal/remotelog"
 	"github.com/relloyd/todotil/internal/store"
 	"github.com/relloyd/todotil/todo"
 )
@@ -60,6 +61,8 @@ const (
 type Deps struct {
 	Service *todo.Service
 	Log     *store.Log // for backups; nil disables them
+	// Remote is the open context's server log, or nil for a local context.
+	Remote *remotelog.Log
 	// Paths are the open context's paths; Paths.Home is the app home.
 	Paths config.Paths
 	// Context names the open context. Empty means the default one.

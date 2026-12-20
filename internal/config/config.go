@@ -50,6 +50,11 @@ func (p Paths) Draft() string    { return filepath.Join(p.root(), "new-item-draf
 func (p Paths) Data() string     { return filepath.Join(p.root(), "data") }
 func (p Paths) Backups() string  { return filepath.Join(p.root(), "backups") }
 
+// Mirror is where a remote context keeps its copy of the server's
+// transactions. It is a cache: deleting it makes the next start download
+// everything again.
+func (p Paths) Mirror() string { return filepath.Join(p.root(), "mirror") }
+
 // Contexts is the file listing the contexts (see contexts.go).
 func (p Paths) Contexts() string { return filepath.Join(p.Home, "contexts.toml") }
 

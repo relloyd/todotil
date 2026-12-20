@@ -200,11 +200,16 @@ keep their data where it was and nothing is moved. Rules:
 - The idempotency key is checked before `base`, so a resend whose answer was
   lost gets `200 duplicate` even when its base is now stale.
 - `FileStore` fsyncs each transaction before answering and cuts a torn last
-  line at start (it was never acknowledged). It holds an exclusive lock on
-  its directory: one server per data directory.
+  line at start (it was never acknowledged). A raised format is saved to
+  `context.json` *before* the line, so a crash can't leave newer data under
+  an older format. If a failed append can't be cut back off, the context
+  refuses appends until a restart repairs the file. It holds an exclusive
+  lock on its directory: one server per data directory.
 - `TokenFile` keeps SHA-256 hashes only, refuses a file group or others can
-  read, and re-reads it when its size or mtime changes, so `serve token`
-  commands take effect without a restart.
+  read, and re-reads it when it changes, so `serve token` commands take
+  effect without a restart. "Changed" includes being a different file
+  (`rm` then `new` can keep its size and mtime) and an mtime within the
+  last 2s, since a second write in one coarse mtime tick wouldn't move it.
 
 **IDs.**
 - New item IDs are 16 random hex characters.

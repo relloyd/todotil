@@ -34,10 +34,10 @@ import (
 // `todotil serve token` take effect without a restart.
 type TokenFile struct {
 	path string
+	now  func() time.Time
 
 	mu      sync.Mutex
-	modTime time.Time
-	size    int64
+	fi      os.FileInfo // the file as last read; nil forces a re-read
 	entries []tokenEntry
 }
 
@@ -49,7 +49,7 @@ type tokenEntry struct {
 
 // OpenTokenFile reads path; a missing file has no tokens.
 func OpenTokenFile(path string) (*TokenFile, error) {
-	t := &TokenFile{path: path}
+	t := &TokenFile{path: path, now: time.Now}
 	if err := t.reload(); err != nil {
 		return nil, err
 	}
@@ -60,13 +60,13 @@ func OpenTokenFile(path string) (*TokenFile, error) {
 func (t *TokenFile) reload() error {
 	fi, err := os.Stat(t.path)
 	if errors.Is(err, os.ErrNotExist) {
-		t.entries, t.modTime, t.size = nil, time.Time{}, 0
+		t.entries, t.fi = nil, nil
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if fi.ModTime().Equal(t.modTime) && fi.Size() == t.size && t.entries != nil {
+	if t.unchanged(fi) {
 		return nil
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
@@ -80,8 +80,22 @@ func (t *TokenFile) reload() error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", t.path, err)
 	}
-	t.entries, t.modTime, t.size = entries, fi.ModTime(), fi.Size()
+	t.entries, t.fi = entries, fi
 	return nil
+}
+
+// mtimeTick is the coarsest mtime resolution we allow for (FAT has 2s).
+const mtimeTick = 2 * time.Second
+
+// unchanged reports whether fi is the file as last read. `token rm` and
+// `token new` can give a file of the same size within one mtime tick, so
+// the file must also be the same one (WriteFileAtomic renames a new file
+// into place), and a file modified within the last tick is always
+// re-read: a second write in that tick wouldn't change its mtime.
+func (t *TokenFile) unchanged(fi os.FileInfo) bool {
+	return t.fi != nil && t.entries != nil && os.SameFile(fi, t.fi) &&
+		fi.ModTime().Equal(t.fi.ModTime()) && fi.Size() == t.fi.Size() &&
+		t.now().Sub(fi.ModTime()) > mtimeTick
 }
 
 func parseTokens(b []byte) ([]tokenEntry, error) {
@@ -152,7 +166,7 @@ func (t *TokenFile) update(fn func([]tokenEntry) ([]tokenEntry, error)) error {
 		return err
 	}
 	defer func() { _ = lock.Unlock() }()
-	t.modTime = time.Time{} // force a re-read under the lock
+	t.fi = nil // force a re-read under the lock
 	if err := t.reload(); err != nil {
 		return err
 	}
@@ -169,7 +183,7 @@ func (t *TokenFile) update(fn func([]tokenEntry) ([]tokenEntry, error)) error {
 		return err
 	}
 	t.entries = es
-	t.modTime = time.Time{}
+	t.fi = nil
 	return nil
 }
 

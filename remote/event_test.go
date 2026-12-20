@@ -1,7 +1,10 @@
 package remote
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -72,4 +75,27 @@ func TestEventRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, te, got)
 	assert.Equal(t, []string{"abc"}, TouchedIDs(append(evs, evs...)))
+}
+
+// TestClientEscapesIDsOnce checks that context IDs reach the server
+// escaped once, whatever characters a store chose for them.
+func TestClientEscapesIDsOnce(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.EscapedPath()+"?"+r.URL.RawQuery)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	c := &Client{API: srv.URL + "/v1/"}
+	ctx := context.Background()
+	_, err := c.Context(ctx, "a b")
+	require.NoError(t, err)
+	_, err = c.Context(ctx, "team/alpha")
+	require.NoError(t, err)
+	_, err = c.Read(ctx, "a b", 7, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	assert.Equal(t, "/v1/contexts/a%20b?", got[0])
+	assert.Equal(t, "/v1/contexts/team%2Falpha?", got[1])
+	assert.Regexp(t, `^/v1/contexts/a%20b/tx\?after=7`, got[2])
 }

@@ -51,7 +51,17 @@ type fileContext struct {
 	txs      []server.Stored
 	versions map[string]uint64
 	keys     map[string]int // key → index in txs
+	// broken is set when a failed append couldn't be cut back off
+	// tx.jsonl. Further appends would land after the fragment, so it
+	// would no longer be the torn last line that load repairs.
+	broken error
 }
+
+// Test hooks for failing writes.
+var (
+	syncFile     = (*os.File).Sync
+	truncateFile = (*os.File).Truncate
+)
 
 // ErrDirInUse means another server holds the directory.
 var ErrDirInUse = errors.New("another todotil server is using this directory")
@@ -294,14 +304,19 @@ func (f fileState) ByKey(key string) (*server.Stored, error) {
 	return &st, nil
 }
 
-// Append decides and stores under the store's lock. The line is synced
-// before the answer; a failed write is cut back off the file.
+// Append decides and stores under the store's lock. A raised format is
+// saved before the line, so a crash between the two can't leave newer data
+// under an older format. The line is synced before the answer; a failed
+// write is cut back off the file.
 func (s *FileStore) Append(_ context.Context, id string, decide func(server.State) (*server.Stored, int, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, err := s.visible(id)
 	if err != nil {
 		return err
+	}
+	if c.broken != nil {
+		return c.broken
 	}
 	st, format, err := decide(fileState{c})
 	if err != nil || st == nil {
@@ -324,25 +339,35 @@ func (s *FileStore) Append(_ context.Context, id string, decide func(server.Stat
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(append(line, '\n')); err != nil {
-		_ = f.Truncate(end)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Truncate(end)
-		return err
-	}
+	// Raising the format early costs at most a spurious 426 if the write
+	// then fails, which is safe; raising it late could let an older client
+	// read and rewrite newer items after a crash.
 	if format > c.meta.Format {
 		old := c.meta.Format
 		c.meta.Format = format
 		if err := s.saveMeta(c); err != nil {
 			c.meta.Format = old
-			_ = f.Truncate(end)
 			return err
 		}
 	}
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		return s.cutBack(c, f, path, end, err)
+	}
+	if err := syncFile(f); err != nil {
+		return s.cutBack(c, f, path, end, err)
+	}
 	c.add(*st)
 	return nil
+}
+
+// cutBack removes a failed append from tx.jsonl. If that fails too, the
+// context refuses further appends until a restart repairs the file.
+func (s *FileStore) cutBack(c *fileContext, f *os.File, path string, end int64, werr error) error {
+	if err := truncateFile(f, end); err != nil {
+		c.broken = fmt.Errorf("%s: a failed append could not be cut back off (%w); restart the server to repair it", path, err)
+		return errors.Join(werr, c.broken)
+	}
+	return werr
 }
 
 // ContextIDs lists every context directory, archived ones included, for

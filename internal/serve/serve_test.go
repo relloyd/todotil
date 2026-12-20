@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -191,9 +192,11 @@ func TestTokenFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []TokenInfo{{Name: "laptop", Scopes: []string{"read", "write"}}}, list)
 
-	require.NoError(t, os.Chmod(path, 0o644))
-	_, err = OpenTokenFile(path)
-	assert.ErrorContains(t, err, "chmod 600")
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Chmod(path, 0o644))
+		_, err = OpenTokenFile(path)
+		assert.ErrorContains(t, err, "chmod 600")
+	}
 }
 
 // TestTokenFileSameSizeRewrite is `serve token rm` then `serve token new`

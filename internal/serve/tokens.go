@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -69,7 +70,9 @@ func (t *TokenFile) reload() error {
 	if t.unchanged(fi) {
 		return nil
 	}
-	if fi.Mode().Perm()&0o077 != 0 {
+	// Windows reports 0666 for any writable file, so the mode says nothing
+	// there.
+	if runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
 		return fmt.Errorf("%s: readable by others (mode %v): chmod 600 it", t.path, fi.Mode().Perm())
 	}
 	b, err := os.ReadFile(t.path)

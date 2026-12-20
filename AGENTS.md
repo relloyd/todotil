@@ -206,7 +206,7 @@ keep their data where it was and nothing is moved. Rules:
   refuses appends until a restart repairs the file. It holds an exclusive
   lock on its directory: one server per data directory.
 - `TokenFile` keeps SHA-256 hashes only, refuses a file group or others can
-  read, and re-reads it when it changes, so `serve token` commands take
+  read (except on Windows, where Go reports 0666 for any writable file), and re-reads it when it changes, so `serve token` commands take
   effect without a restart. "Changed" includes being a different file
   (`rm` then `new` can keep its size and mtime) and an mtime within the
   last 2s, since a second write in one coarse mtime tick wouldn't move it.

@@ -8,6 +8,11 @@ The user tracks work in **todotil**, a local todo app with Now / Next / Later
 lists. You can take items from it, report progress and mark them done with the
 ` + "`todotil`" + ` CLI. Always pass ` + "`--json`" + ` and your agent name, and check the exit code.
 
+If the user keeps several **contexts** (separate boards, such as ` + "`work`" + ` and
+` + "`personal`" + `), add ` + "`--context <name>`" + ` to every command, or set
+` + "`$TODOTIL_CONTEXT`" + `. Without either, commands use the user's default context,
+whatever the TUI is showing. ` + "`todotil context --json`" + ` lists them.
+
 ### Workflow
 
 1. **Look.** Run ` + "`todotil list --json`" + ` to see Now (add ` + "`--list next`" + ` or

@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -35,11 +36,16 @@ const AgentEnv = "TODOTIL_AGENT"
 
 // Env is what a command needs from the outside world.
 type Env struct {
-	Paths  config.Paths
-	Stdin  io.Reader
-	Stdout io.Writer
-	Stderr io.Writer
-	Getenv func(string) string
+	// Paths has the app home. The context's own paths are resolved from it.
+	Paths config.Paths
+	// Context names the context to use (the global --context flag). Empty
+	// means a --context flag after the command, then $TODOTIL_CONTEXT, then
+	// the default context.
+	Context string
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Getenv  func(string) string
 	// Now overrides the clock in tests.
 	Now func() time.Time
 }
@@ -61,6 +67,9 @@ func init() {
 		{"release", "release <claim-id> [--reason TEXT] [--json]", runRelease},
 		{"note", "note <claim-id> TEXT [--json]", runNote},
 		{"add", "add TEXT --as NAME [--parent ITEM-ID | --under CLAIM-ID] [--list L] [--json]", runAdd},
+		{"context", "context [list | new NAME | rename OLD NEW | default NAME | rm NAME] [--json]", runContext},
+		{"export", "export > FILE.jsonl   (every item and cached link title, one event per line)", runExport},
+		{"import", "import FILE.jsonl|-  (into an empty context) [--json]", runImport},
 		{"help", "help [agents]", runHelp},
 	}
 }
@@ -76,6 +85,8 @@ type ctx struct {
 	json   bool
 	svc    *todo.Service
 	shorts map[string]string
+	// context is the context requested for this invocation ("" = default).
+	context string
 }
 
 // usageError marks bad arguments (exit 2).
@@ -93,6 +104,14 @@ func Run(env Env, args []string) int {
 		flagArgs = args[:i]
 	}
 	c.json = slices.Contains(flagArgs, "--json") || slices.Contains(flagArgs, "-json")
+	args, name, err := extractContext(args)
+	if err != nil {
+		return c.report(err)
+	}
+	c.context = cmp.Or(name, env.Context)
+	if c.context == "" && env.Getenv != nil {
+		c.context = strings.TrimSpace(env.Getenv(config.ContextEnv))
+	}
 	if len(args) == 0 {
 		return c.report(usagef("missing command"))
 	}
@@ -103,9 +122,54 @@ func Run(env Env, args []string) int {
 	return c.report(commands[i].run(c, args[1:]))
 }
 
+// extractContext removes a --context flag from args, wherever it appears
+// before "--", so every command accepts it after the command name too.
+func extractContext(args []string) ([]string, string, error) {
+	var out []string
+	name := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			out = append(out, args[i:]...)
+			break
+		}
+		switch {
+		case a == "--context" || a == "-context":
+			if i+1 >= len(args) {
+				return nil, "", usagef("--context needs a context name")
+			}
+			name = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--context=") || strings.HasPrefix(a, "-context="):
+			name = a[strings.Index(a, "=")+1:]
+		default:
+			out = append(out, a)
+		}
+	}
+	return out, name, nil
+}
+
+// contextPaths resolves the context for this invocation and returns its
+// paths.
+func (c *ctx) contextPaths() (config.Context, config.Paths, error) {
+	cs, err := config.LoadContexts(c.env.Paths)
+	if err != nil {
+		return config.Context{}, config.Paths{}, err
+	}
+	cx, err := cs.Resolve(c.context)
+	if err != nil {
+		return config.Context{}, config.Paths{}, err
+	}
+	return cx, c.env.Paths.For(cx), nil
+}
+
 // open loads the shared data and returns a service acting as actor.
 func (c *ctx) open(actor string) error {
-	log, loaded, err := store.Open(c.env.Paths.Data())
+	_, paths, err := c.contextPaths()
+	if err != nil {
+		return err
+	}
+	log, loaded, err := store.Open(paths.Data())
 	if err != nil {
 		return err
 	}
@@ -228,6 +292,8 @@ func classify(err error) (int, string, any) {
 	switch {
 	case errors.As(err, &ue), errors.Is(err, todo.ErrNoAssignee), errors.Is(err, todo.ErrEmpty):
 		return ExitUsage, "usage", nil
+	case errors.Is(err, config.ErrUnknownContext):
+		return ExitUsage, "unknown_context", nil
 	case errors.Is(err, todo.ErrAmbiguous):
 		return ExitUsage, "ambiguous_id", nil
 	case errors.As(err, &ce):

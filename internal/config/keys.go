@@ -38,6 +38,7 @@ const (
 	OpenSettings  Action = "settings"
 	Help          Action = "help"
 	Filter        Action = "filter"
+	SwitchContext Action = "switch_context"
 	Add           Action = "add"
 	AddChild      Action = "add_child"
 	Edit          Action = "edit"
@@ -102,6 +103,7 @@ var Actions = []ActionInfo{
 	{OpenSettings, GroupGlobal, "Open settings", []string{","}},
 	{Help, GroupGlobal, "Show all key bindings", []string{"?"}},
 	{Filter, GroupGlobal, "Search the current list, or filter settings and help", []string{"/"}},
+	{SwitchContext, GroupGlobal, "Switch context (separate boards, such as work and personal)", []string{"C"}},
 	{Undo, GroupGlobal, "Undo last change", []string{"u", "ctrl+z"}},
 	{SelectMode, GroupGlobal, "Release the mouse for text selection", []string{"v"}},
 

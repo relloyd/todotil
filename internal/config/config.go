@@ -13,9 +13,22 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Paths locates everything under the app home directory.
+// Paths locates everything under the app home directory. Settings, key
+// bindings and the theme live in Home and are shared by every context. The
+// data, backups and new-item draft belong to one context and live in Root.
 type Paths struct {
 	Home string
+	// Root is the directory of the current context's files. Empty means
+	// Home, where the first context has always kept its data.
+	Root string
+}
+
+// root is the directory holding the current context's files.
+func (p Paths) root() string {
+	if p.Root == "" {
+		return p.Home
+	}
+	return p.Root
 }
 
 // DefaultHome returns $TODOTIL_HOME or ~/.config/todotil.
@@ -33,9 +46,16 @@ func DefaultHome() (string, error) {
 func (p Paths) Settings() string { return filepath.Join(p.Home, "config.toml") }
 func (p Paths) Keys() string     { return filepath.Join(p.Home, "keys.toml") }
 func (p Paths) Theme() string    { return filepath.Join(p.Home, "theme.toml") }
-func (p Paths) Draft() string    { return filepath.Join(p.Home, "new-item-draft.txt") }
-func (p Paths) Data() string     { return filepath.Join(p.Home, "data") }
-func (p Paths) Backups() string  { return filepath.Join(p.Home, "backups") }
+func (p Paths) Draft() string    { return filepath.Join(p.root(), "new-item-draft.txt") }
+func (p Paths) Data() string     { return filepath.Join(p.root(), "data") }
+func (p Paths) Backups() string  { return filepath.Join(p.root(), "backups") }
+
+// Contexts is the file listing the contexts (see contexts.go).
+func (p Paths) Contexts() string { return filepath.Join(p.Home, "contexts.toml") }
+
+// LastContext remembers the context the TUI last showed, so it reopens
+// there. Agents and the CLI never read it.
+func (p Paths) LastContext() string { return filepath.Join(p.Home, "last-context") }
 
 // Lock is the session lock held by versions before the agent CLI. Newer
 // versions only check it, to avoid running alongside an old binary.

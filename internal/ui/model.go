@@ -58,9 +58,12 @@ const (
 
 // Deps are the collaborators the UI needs.
 type Deps struct {
-	Service  *todo.Service
-	Log      *store.Log // for backups; nil disables them
-	Paths    config.Paths
+	Service *todo.Service
+	Log     *store.Log // for backups; nil disables them
+	// Paths are the open context's paths; Paths.Home is the app home.
+	Paths config.Paths
+	// Context names the open context. Empty means the default one.
+	Context  string
 	Settings config.Settings
 	Keys     config.KeyMap
 	Palette  config.Palette
@@ -120,8 +123,14 @@ type Model struct {
 	cursor  [numTabs]int
 	offset  [numTabs]int
 
-	detail   detailState
-	editor   *editorState
+	detail detailState
+	editor *editorState
+	picker *pickerState
+
+	// contexts lists the boards the user can switch between, and boards
+	// keeps the ones opened this session that aren't on screen.
+	contexts []config.Context
+	boards   map[string]*boardState
 	settings settingsState
 	help     helpState
 
@@ -158,10 +167,22 @@ func New(d Deps) *Model {
 		linkFailed:   map[string]bool{},
 		linkSem:      make(chan struct{}, 4),
 		lastClickRow: -1,
+		boards:       map[string]*boardState{},
+	}
+	if err := m.loadContexts(); err != nil {
+		m.Warnings = append(m.Warnings, err.Error())
+		m.contexts = config.DefaultContexts().List
+	}
+	if m.Context == "" {
+		if cs, err := config.LoadContexts(m.home()); err == nil {
+			m.Context = cs.Default
+		} else {
+			m.Context = config.DefaultContextName
+		}
 	}
 	m.refresh()
-	if len(d.Warnings) > 0 {
-		m.status, m.statusKind = strings.Join(d.Warnings, " · "), statusWarn
+	if len(m.Warnings) > 0 {
+		m.status, m.statusKind = strings.Join(m.Warnings, " · "), statusWarn
 	}
 	return m
 }
@@ -432,6 +453,15 @@ func (m *Model) View() tea.View {
 	)
 	if m.editor != nil {
 		dlg := m.editorView()
+		x := max(0, (m.width-lipgloss.Width(dlg))/2)
+		y := max(0, (m.height-lipgloss.Height(dlg))/3)
+		screen = lipgloss.NewCompositor(
+			lipgloss.NewLayer(screen),
+			lipgloss.NewLayer(dlg).X(x).Y(y).Z(1),
+		).Render()
+	}
+	if m.picker != nil {
+		dlg := m.pickerView()
 		x := max(0, (m.width-lipgloss.Width(dlg))/2)
 		y := max(0, (m.height-lipgloss.Height(dlg))/3)
 		screen = lipgloss.NewCompositor(

@@ -89,11 +89,13 @@ func renderRow(left, right []seg, width int, bg color.Color) string {
 	return renderSegs(left, bg) + pad.Render(strings.Repeat(" ", max(0, gap))) + renderSegs(right, bg)
 }
 
-// clean makes text safe for a single line.
+// clean makes text safe for a single line. It drops every control
+// character, C1 included: some terminals act on 8-bit controls such as CSI
+// (U+009B), and text can come from agents and other machines.
 func clean(s string) string {
 	s = strings.ReplaceAll(s, "\t", "  ")
 	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
 			return -1
 		}
 		return r
@@ -147,6 +149,9 @@ func spanSource(sp links.Span) string {
 func (m *Model) headerTabs() (string, []int) {
 	var b strings.Builder
 	title := m.st.title.Render(" ✓ todotil ")
+	if badge := m.contextBadge(); badge != "" {
+		title += badge
+	}
 	b.WriteString(title)
 	b.WriteString(" ")
 	x := lipgloss.Width(title) + 1
@@ -292,7 +297,7 @@ const agentMark = "✦ "
 
 // claimBadge shows who holds an item and for how long, e.g. "@claude-1 2h".
 func (m *Model) claimBadge(c *todo.Claim) seg {
-	return seg{text: "@" + c.Assignee + " " + age(m.Now().Sub(c.At)), st: m.st.agent}
+	return seg{text: "@" + clean(c.Assignee) + " " + age(m.Now().Sub(c.At)), st: m.st.agent}
 }
 
 func (m *Model) historyMeta(it *todo.Item) []seg {
@@ -309,7 +314,7 @@ func (m *Model) historyMeta(it *todo.Item) []seg {
 	if o, ok := it.Outcome(); ok {
 		text := string(o.Kind) + " "
 		if o.By != "" {
-			text += "by " + o.By + " "
+			text += "by " + clean(o.By) + " "
 		}
 		// Grouped by outcome day, the date is in the header already.
 		if byOutcome {

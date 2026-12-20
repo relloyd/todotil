@@ -2,6 +2,9 @@ package ui
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -14,6 +17,8 @@ import (
 type linkTitleMsg struct {
 	url, title string
 	err        error
+	// svc is the board that asked, which may no longer be on screen.
+	svc *todo.Service
 }
 
 // fetchVisibleLinks starts title fetches for links on screen that have no
@@ -57,14 +62,14 @@ func (m *Model) fetchVisibleLinks() tea.Cmd {
 }
 
 func (m *Model) fetchTitle(url string) tea.Cmd {
-	f, sem := m.Fetcher, m.linkSem
+	f, sem, svc := m.Fetcher, m.linkSem, m.Service
 	return func() tea.Msg {
 		sem <- struct{}{}
 		defer func() { <-sem }()
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		title, err := f.Title(ctx, url)
-		return linkTitleMsg{url: url, title: title, err: err}
+		return linkTitleMsg{url: url, title: title, err: err, svc: svc}
 	}
 }
 
@@ -75,7 +80,11 @@ func (m *Model) handleLinkTitle(msg linkTitleMsg) tea.Cmd {
 		m.linkFailed[msg.url] = true
 		return nil
 	}
-	if err := m.Service.SetLinkTitle(msg.url, msg.title); err != nil {
+	svc := msg.svc
+	if svc == nil {
+		svc = m.Service
+	}
+	if err := svc.SetLinkTitle(msg.url, msg.title); err != nil {
 		return m.fail(err)
 	}
 	if m.mode == modeDetail {
@@ -101,21 +110,73 @@ func (m *Model) nextBackupAfter(now time.Time) time.Time {
 	return store.NextBackupTime(now, m.Settings.BackupHour)
 }
 
-// startupBackupCmd backs up immediately if there is no backup from the last
+// backupTarget is one context's data and backup directory.
+type backupTarget struct {
+	log       *store.Log // nil: opened when the backup runs
+	data, dir string
+}
+
+// backupTargets lists every context, so a context that only agents use
+// still gets its daily backup.
+func (m *Model) backupTargets() []backupTarget {
+	logs := m.openLogs()
+	out := make([]backupTarget, 0, len(m.contexts))
+	for _, c := range m.contexts {
+		p := m.home().For(c)
+		if c.Name == m.Context {
+			p = m.Paths
+		}
+		out = append(out, backupTarget{log: logs[c.Name], data: p.Data(), dir: p.Backups()})
+	}
+	return out
+}
+
+// startupBackupCmd backs up each context that has no backup from the last
 // 24 hours.
 func (m *Model) startupBackupCmd() tea.Cmd {
 	if m.Log == nil {
 		return nil
 	}
 	m.nextBackup = m.nextBackupAfter(m.Now())
-	log, dir, keep, now := m.Log, m.Paths.Backups(), m.Settings.BackupKeepDays, m.Now()
-	return func() tea.Msg {
-		need, err := store.NeedsBackup(dir, now, 24*time.Hour)
-		if err != nil || !need {
-			return backupDoneMsg{err: err}
+	targets, keep, now := m.backupTargets(), m.Settings.BackupKeepDays, m.Now()
+	return func() tea.Msg { return runBackups(targets, keep, now, 24*time.Hour) }
+}
+
+// runBackups backs up each target; with maxAge set, only those whose
+// newest backup is older. A context whose data directory doesn't exist yet
+// has nothing to back up.
+func runBackups(targets []backupTarget, keep int, now time.Time, maxAge time.Duration) backupDoneMsg {
+	var (
+		errs []error
+		last string
+	)
+	for _, t := range targets {
+		if maxAge > 0 {
+			need, err := store.NeedsBackup(t.dir, now, maxAge)
+			if err != nil || !need {
+				errs = append(errs, err)
+				continue
+			}
 		}
-		return runBackup(log, dir, keep, now)
+		log := t.log
+		if log == nil {
+			if _, err := os.Stat(t.data); errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			l, _, err := store.Open(t.data)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			log = l
+		}
+		msg := runBackup(log, t.dir, keep, now)
+		if msg.path != "" {
+			last = msg.path
+		}
+		errs = append(errs, msg.err)
 	}
+	return backupDoneMsg{path: last, err: errors.Join(errs...)}
 }
 
 func runBackup(log *store.Log, dir string, keep int, now time.Time) backupDoneMsg {
@@ -140,8 +201,8 @@ func (m *Model) handleBackupTick(now time.Time) tea.Cmd {
 		return next
 	}
 	m.nextBackup = m.nextBackupAfter(now)
-	log, dir, keep := m.Log, m.Paths.Backups(), m.Settings.BackupKeepDays
-	return tea.Batch(next, func() tea.Msg { return runBackup(log, dir, keep, now) })
+	targets, keep := m.backupTargets(), m.Settings.BackupKeepDays
+	return tea.Batch(next, func() tea.Msg { return runBackups(targets, keep, now, 0) })
 }
 
 type syncTickMsg struct{}

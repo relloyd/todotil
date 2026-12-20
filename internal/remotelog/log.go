@@ -113,6 +113,9 @@ type Log struct {
 	server  string
 	timeout time.Duration
 	mirror  *store.Log
+	// slowRetry is Run's pause after a failure that waiting won't fix (see
+	// signInRetry).
+	slowRetry time.Duration
 
 	// mu serialises use of the mirror and of the fields below, between
 	// Update and the background reader.
@@ -152,7 +155,7 @@ func open(ctx context.Context, o Options, fresh bool) (*Log, []todo.Event, error
 	}
 	l := &Log{
 		client: o.Client, id: o.Context, server: o.Server, timeout: o.Timeout, mirror: mirror,
-		versions: map[string]uint64{}, own: map[uint64]bool{},
+		versions: map[string]uint64{}, own: map[uint64]bool{}, slowRetry: signInRetry,
 	}
 	if l.server == "" {
 		if u, err := url.Parse(o.Client.API); err == nil {
@@ -266,9 +269,15 @@ func (l *Log) queue(events []todo.Event) {
 // event this process hasn't seen, and again with the missed transactions
 // when the server reports a conflict.
 func (l *Log) Update(fn func(foreign []todo.Event) ([]todo.Event, error)) error {
-	if st := l.Status(); !st.Online && errors.Is(st.Err, ErrOffline) && time.Since(st.Checked) < l.timeout {
+	st := l.Status()
+	if !st.Online && errors.Is(st.Err, ErrOffline) && time.Since(st.Checked) < l.timeout {
 		// Just failed (Run keeps trying in the background): don't make
 		// every keypress wait out a timeout.
+		return st.Err
+	}
+	if !st.Online && errors.Is(st.Err, errMirrorAhead) {
+		// The board holds transactions the server lost (a restore from
+		// backup): writing on top of it could bring back what it lost.
 		return st.Err
 	}
 	l.mu.Lock()
@@ -452,6 +461,10 @@ func (l *Log) addLocked(txs []remote.Tx) ([]todo.Event, error) {
 // longPoll is how long Run asks the server to hold a read open.
 const longPoll = 25 * time.Second
 
+// signInRetry is how long Run waits after a refused sign-in or a mirror
+// ahead of the server before asking again.
+const signInRetry = time.Minute
+
 // Run reads new transactions in the background until ctx ends, with long
 // polls, so Poll has them ready. While the server can't be reached it
 // retries with a growing pause.
@@ -474,11 +487,21 @@ func (l *Log) Run(ctx context.Context) {
 			err = fmt.Errorf("%s has %d transactions and this machine's copy %d: reopen the context (%w)", l.server, page.Head, after, errMirrorAhead)
 		}
 		if err != nil {
-			l.setStatus(l.classify(err), after)
+			err = l.classify(err)
+			l.setStatus(err, after)
+			wait := pause
+			if errors.Is(err, ErrSignIn) || errors.Is(err, errMirrorAhead) {
+				// Retrying soon can't help: the token was read at open
+				// and the mirror needs a reopen. A refused token would
+				// also count against the server's limit on failed
+				// sign-ins, which other clients behind the same proxy
+				// share.
+				wait = l.slowRetry
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(pause):
+			case <-time.After(wait):
 			}
 			pause = min(2*pause, 5*time.Second)
 			continue

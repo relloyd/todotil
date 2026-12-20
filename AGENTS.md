@@ -258,7 +258,14 @@ keep their data where it was and nothing is moved. Rules:
   trip (up to the 5s timeout, twice with the resend, plus a read to catch
   the mirror up). Moving remote writes into a `tea.Cmd` is a known gap.
 - `Run` gives each long poll a deadline (the 25s wait plus the timeout), so
-  a connection that died without a reset can't stall it.
+  a connection that died without a reset can't stall it. After a refused
+  sign-in or a mirror ahead of the server it waits a minute before asking
+  again: neither fixes itself (the token is read at open), and each refused
+  try counts against the server's limit on failed sign-ins, which clients
+  behind one proxy share.
+- While the mirror is ahead of the server, `Update` refuses to write: the
+  board holds transactions the server lost, and writing on top of them
+  could bring them back. Reopening the context starts the mirror again.
 - `Status.Head` is passed to `setStatus` by a caller holding `mu`, because
   `setStatus` holds only `pmu`.
 - A write whose answer was lost is resent once with the same key; the

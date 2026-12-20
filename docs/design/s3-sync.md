@@ -1,6 +1,8 @@
 # Syncing through a shared S3 bucket
 
-Status: **proposed**, not started.
+Status: **proposed**, not started. [remote-protocol.md](remote-protocol.md)
+is the agreed protocol for a server-backed log; this note is the
+bucket-only variant of the same idea.
 
 Today every todotil process on one machine shares the event log in
 `<home>/data`, and `flock` keeps their writes in order. This note describes

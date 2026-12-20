@@ -1,15 +1,19 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
 
 	"github.com/relloyd/todotil/internal/creds"
 	"github.com/relloyd/todotil/internal/serve"
@@ -182,4 +186,43 @@ func TestLoginRefusesBadToken(t *testing.T) {
 	assert.Equal(t, "sign_in", e["code"])
 	f.stdin = ""
 	f.fails(ExitError, "login", f.srv.URL) // the reference server has no browser sign-in
+}
+
+// TestLogoutWithoutTheToken is a sign-in whose keychain entry is gone:
+// logout can't revoke the token, so it must not say it did.
+func TestLogoutWithoutTheToken(t *testing.T) {
+	keyring.MockInit()
+	f := newRemoteFixture(t)
+	delete(f.env, creds.KeychainEnv)
+	f.ok("logout")
+	f.login("keychain")
+	srv, err := creds.Open(f.paths, nil).Find(f.srv.URL)
+	require.NoError(t, err)
+	tok, err := keyring.Get("todotil", srv.API)
+	require.NoError(t, err)
+	require.NoError(t, keyring.Delete("todotil", srv.API))
+
+	out := f.ok("logout")
+	assert.Equal(t, false, out["revoked"])
+	r := f.run("logout")
+	assert.NotEqual(t, ExitOK, r.code, "the sign-in is forgotten")
+	_, err = f.tokens.Authenticate(context.Background(), tok)
+	assert.NoError(t, err, "the token is still live on the server")
+
+	f.login("again")
+	out = f.ok("logout")
+	assert.Equal(t, true, out["revoked"])
+}
+
+// TestBadCredentialsFileIsNotSignIn checks that a credentials.toml that
+// can't be used isn't reported as exit 8: `todotil login` wouldn't fix it.
+func TestBadCredentialsFileIsNotSignIn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes aren't checked on Windows")
+	}
+	f := newRemoteFixture(t)
+	f.ok("context", "new", "work", "--remote", f.srv.URL)
+	require.NoError(t, os.Chmod(creds.Open(f.paths, nil).Path(), 0o644))
+	e := f.fails(ExitError, "list", "--context", "work")
+	assert.Contains(t, e["message"], "chmod 600")
 }

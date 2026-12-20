@@ -33,13 +33,17 @@ type Opened struct {
 
 // Open loads context cx under home and returns a service over it. A remote
 // context starts reading from its server in the background; if the server
-// can't be reached it opens read-only from its mirror, with a warning.
+// can't be reached, or refuses its sign-in, it opens read-only from its
+// mirror, with a warning, so the app always starts.
 func Open(home config.Paths, cx config.Context, s config.Settings) (Opened, error) {
-	o, err := boards.Open(context.Background(), home, cx, boards.Options{Getenv: os.Getenv})
+	o, err := boards.Open(context.Background(), home, cx, boards.Options{Getenv: os.Getenv, Lenient: true})
 	if err != nil {
 		return Opened{}, err
 	}
 	out := Opened{Log: o.Store, Remote: o.Remote}
+	if o.Warning != "" {
+		out.Warnings = append(out.Warnings, o.Warning)
+	}
 	if o.Skipped > 0 {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("skipped %d unreadable line(s) in %s", o.Skipped, home.For(cx).Data()))
 	}
@@ -340,8 +344,9 @@ func (m *Model) contextBadge() string {
 	return m.st.badgeBase.Background(lipgloss.Color(colour)).Render(c.Name)
 }
 
-// offlineBadge marks a remote context whose server can't be reached, where
-// changes are refused until it's back.
+// offlineBadge marks a remote context whose last request to its server
+// failed: unreachable or signed out, where writes are refused, or another
+// error, where they are still tried.
 func (m *Model) offlineBadge() string {
 	if m.Remote == nil {
 		return ""
@@ -350,9 +355,14 @@ func (m *Model) offlineBadge() string {
 	if st.Online {
 		return ""
 	}
-	label := "offline: read-only"
-	if errors.Is(st.Err, remotelog.ErrSignIn) {
+	var label string
+	switch {
+	case errors.Is(st.Err, remotelog.ErrOffline):
+		label = "offline: read-only"
+	case errors.Is(st.Err, remotelog.ErrSignIn):
 		label = "signed out: read-only"
+	default:
+		label = "sync error"
 	}
 	return m.st.badgeBase.Background(lipgloss.Color(m.st.pal.Warn)).Render(label)
 }

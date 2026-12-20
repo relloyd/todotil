@@ -222,6 +222,12 @@ keep their data where it was and nothing is moved. Rules:
   seq order, each event's `tx` being the server's seq. Every process on the
   machine shares it under its flock. `addLocked` appends only the contiguous
   run after the head it sees, so the mirror never has gaps or duplicates.
+- `mirror/origin.json` names the server and context the mirror holds. A
+  mirror without it, or with another context's (a name removed and added
+  again), is removed and started again, and so is one whose head is ahead
+  of the server's (a server restored from backup). It's only a cache.
+  `config.Contexts.Add` gives a new context a directory no listed context
+  uses, since a renamed context keeps its old one.
 - `Update` sends `after` = head and `base` = each touched item's version as
   this process saw it. On 409 it feeds the missed transactions to `fn`
   again; the Service's pointer check then returns `errRetry` and the
@@ -235,8 +241,22 @@ keep their data where it was and nothing is moved. Rules:
   CLI calls catch up once at open, with a 5s timeout.
 - Offline (transport errors, 502/503/504) opens read-only from the mirror:
   `Status` says so, writes return `*OfflineError` (exit 9), and the TUI shows
-  a badge. A 401 is `*SignInError` (exit 8). Right after a failure, writes
+  a badge. A 401 is `*SignInError` (exit 8); only a missing sign-in is,
+  not a credentials.toml that can't be read. Right after a failure, writes
   fail fast rather than each waiting out the timeout.
+- The TUI opens with `Lenient`, so a refused or missing sign-in, or a
+  context the server refuses (404 when archived), also opens read-only from
+  the mirror rather than stopping the app. Only a newer format still fails.
+  The badge says "offline" or "signed out" (writes refused) or "sync error"
+  (writes still tried).
+- Writes are optimistic about conflicts but **synchronous**: in the TUI,
+  `Update` runs inside Bubble Tea's update loop and holds it for the round
+  trip (up to the 5s timeout, twice with the resend, plus a read to catch
+  the mirror up). Moving remote writes into a `tea.Cmd` is a known gap.
+- `Run` gives each long poll a deadline (the 25s wait plus the timeout), so
+  a connection that died without a reset can't stall it.
+- `Status.Head` is passed to `setStatus` by a caller holding `mu`, because
+  `setStatus` holds only `pmu`.
 - A write whose answer was lost is resent once with the same key; the
   server answers with the original seq.
 

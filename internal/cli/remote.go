@@ -168,22 +168,28 @@ func runLogout(c *ctx, args []string) error {
 	default:
 		return usagef("usage: todotil logout SERVER (signed in to %d servers)", len(list))
 	}
-	revoked := "revoked on the server"
-	if cl, _, err := c.serverClient(name); err == nil {
+	// Only a sign-out the server accepted, or a 401 (the token is already
+	// dead), counts as revoked. Anything else leaves the token live there.
+	revoked, outcome := false, ""
+	if cl, _, err := c.serverClient(name); err != nil {
+		outcome = fmt.Sprintf("not revoked on the server, because it couldn't be read here (%v): revoke it there", err)
+	} else {
 		ctx, cancel := context.WithTimeout(c.bg(), signInTimeout)
 		err := cl.SignOut(ctx)
 		cancel()
 		var re *remote.Error
-		if err != nil && (!errors.As(err, &re) || re.Status != http.StatusUnauthorized) {
-			revoked = fmt.Sprintf("not revoked on the server (%v): revoke it there", err)
+		if err == nil || (errors.As(err, &re) && re.Status == http.StatusUnauthorized) {
+			revoked, outcome = true, "revoked on the server"
+		} else {
+			outcome = fmt.Sprintf("not revoked on the server (%v): revoke it there", err)
 		}
 	}
 	gone, err := c.creds().Remove(name)
 	if err != nil {
 		return err
 	}
-	return c.done(map[string]any{"server": gone.Host(), "revoked": revoked == "revoked on the server"},
-		fmt.Sprintf("Signed out of %s; the token was %s.", gone.Host(), revoked))
+	return c.done(map[string]any{"server": gone.Host(), "revoked": revoked},
+		fmt.Sprintf("Signed out of %s; the token was %s.", gone.Host(), outcome))
 }
 
 // runStatus describes the context in use and every sign-in.

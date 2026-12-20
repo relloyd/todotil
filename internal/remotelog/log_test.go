@@ -288,3 +288,110 @@ func must[T any](v T, err error) T {
 	}
 	return v
 }
+
+// TestMirrorOfAnotherContextIsReplaced is a context name removed and added
+// again, pointing at another context: the directory still holds the old
+// context's mirror, which must not end up on the new board.
+func TestMirrorOfAnotherContextIsReplaced(t *testing.T) {
+	f := newFixture(t)
+	a, _ := f.open("laptop", "")
+	_, err := a.Add("in personal", todo.Now, "", todo.Now)
+	require.NoError(t, err)
+
+	other, err := f.client(f.token).CreateContext(context.Background(), "Work", "")
+	require.NoError(t, err)
+	mirror := filepath.Join(f.dir, "laptop")
+	l, events, err := Open(context.Background(), Options{Client: f.client(f.token), Context: other.ID, Mirror: mirror})
+	require.NoError(t, err)
+	assert.Empty(t, events, "the old mirror is gone")
+	b := todo.NewBoard()
+	svc := todo.NewService(b, l, 10)
+	_, err = svc.Add("in work", todo.Now, "", todo.Now)
+	require.NoError(t, err, "writes go to the new context without conflicts")
+	require.NoError(t, l.Close())
+
+	c, _ := f.open("laptop", "")
+	assert.Equal(t, []string{"in personal"}, titles(c.Board()), "going back downloads the first context again")
+}
+
+// TestMirrorAheadOfServerStartsAgain is a server restored from an older
+// backup: the mirror holds more than the server, so it starts again.
+func TestMirrorAheadOfServerStartsAgain(t *testing.T) {
+	f := newFixture(t)
+	a, al := f.open("laptop", "")
+	_, err := a.Add("on the server", todo.Now, "", todo.Now)
+	require.NoError(t, err)
+	require.NoError(t, al.Close())
+
+	// The mirror gains a transaction the server doesn't have.
+	m, _, err := store.Open(filepath.Join(f.dir, "laptop"))
+	require.NoError(t, err)
+	require.NoError(t, m.Update(func([]todo.Event) ([]todo.Event, error) {
+		return []todo.Event{{Op: todo.OpPut, Tx: 7, Item: &todo.Item{ID: "ghost", Title: "only in the mirror", State: todo.Now}}}, nil
+	}))
+	require.NoError(t, m.Close())
+
+	b, bl := f.open("laptop", "")
+	assert.Equal(t, []string{"on the server"}, titles(b.Board()))
+	assert.Equal(t, uint64(1), bl.Status().Head)
+}
+
+// TestLenientOpen checks that a lenient open (the TUI's) opens from the
+// mirror when the server refuses the token or the context, with Status
+// saying why, while a newer format still fails.
+func TestLenientOpen(t *testing.T) {
+	f := newFixture(t)
+	a, al := f.open("laptop", "")
+	_, err := a.Add("before", todo.Now, "", todo.Now)
+	require.NoError(t, err)
+	require.NoError(t, al.Close())
+	mirror := filepath.Join(f.dir, "laptop")
+
+	l, events, err := Open(context.Background(), Options{Client: f.client("tdl_nope"), Context: f.cx, Mirror: mirror, Lenient: true})
+	require.NoError(t, err)
+	assert.Len(t, events, 1, "readable from the mirror")
+	st := l.Status()
+	assert.False(t, st.Online)
+	assert.ErrorIs(t, st.Err, ErrSignIn)
+	b := todo.NewBoard()
+	for _, e := range events {
+		b.Replay(e)
+	}
+	_, err = todo.NewService(b, l, 10).Add("after", todo.Now, "", todo.Now)
+	assert.ErrorIs(t, err, ErrSignIn)
+	require.NoError(t, l.Close())
+
+	_, err = f.client(f.token).Context(context.Background(), f.cx)
+	require.NoError(t, err)
+	require.NoError(t, f.client(f.token).ArchiveContext(context.Background(), f.cx))
+	l, _, err = Open(context.Background(), Options{Client: f.client(f.token), Context: f.cx, Mirror: mirror, Lenient: true})
+	require.NoError(t, err, "an archived context opens from the mirror")
+	st = l.Status()
+	assert.False(t, st.Online)
+	assert.NotErrorIs(t, st.Err, ErrOffline, "it isn't offline")
+	require.NoError(t, l.Close())
+}
+
+// TestRunAlongsideWrites runs the background reader while this process
+// and another machine write, for the race detector.
+func TestRunAlongsideWrites(t *testing.T) {
+	f := newFixture(t)
+	a, _ := f.open("laptop", "")
+	b, bl := f.open("desktop", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go bl.Run(ctx)
+	for i := range 10 {
+		_, err := a.Add(fmt.Sprintf("laptop %d", i), todo.Now, "", todo.Now)
+		require.NoError(t, err)
+		_, err = b.Add(fmt.Sprintf("desktop %d", i), todo.Now, "", todo.Now)
+		require.NoError(t, err)
+		_ = bl.Status()
+	}
+	require.Eventually(t, func() bool {
+		_, err := b.Sync()
+		require.NoError(t, err)
+		return len(titles(b.Board())) == 20
+	}, 3*time.Second, 20*time.Millisecond)
+	assert.Equal(t, uint64(20), bl.Status().Head)
+}

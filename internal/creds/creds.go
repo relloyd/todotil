@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -82,7 +83,10 @@ func (s *Store) load() (file, error) {
 	if err != nil {
 		return f, err
 	}
-	if st, err := os.Stat(s.path); err == nil && st.Mode().Perm()&0o077 != 0 {
+	// Windows reports 0666 for any writable file, so the mode says nothing
+	// there; the file sits in the user's profile, which other users can't
+	// read by default.
+	if st, err := os.Stat(s.path); err == nil && runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
 		return f, fmt.Errorf("%s can be read by other users: chmod 600 it", s.path)
 	}
 	if err := toml.Unmarshal(b, &f); err != nil {

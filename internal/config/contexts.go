@@ -116,13 +116,31 @@ func (cs *Contexts) Add(name string) (Context, error) {
 	if _, err := cs.Find(name); err == nil {
 		return Context{}, fmt.Errorf("context %q already exists", name)
 	}
-	c := Context{Name: name, Dir: "contexts/" + name}
+	c := Context{Name: name, Dir: cs.freeDir("contexts/" + name)}
 	cs.List = append(cs.List, c)
 	return c, nil
 }
 
+// freeDir returns dir, or dir numbered, whichever no listed context uses.
+// A renamed context keeps its directory, so its old name can come back as
+// a new context, which needs a directory of its own.
+func (cs *Contexts) freeDir(dir string) string {
+	taken := map[string]bool{}
+	for _, c := range cs.List {
+		taken[filepath.Clean(filepath.FromSlash(c.Dir))] = true
+	}
+	for n, d := 2, dir; ; n++ {
+		if !taken[filepath.Clean(filepath.FromSlash(d))] {
+			return d
+		}
+		d = fmt.Sprintf("%s-%d", dir, n)
+	}
+}
+
 // AddRemote registers a context held by a server: api is its API URL and
-// id the server's ID for it. Its directory holds the local mirror.
+// id the server's ID for it. Its directory holds the local mirror, which
+// remotelog checks belongs to this context: the directory may hold the
+// mirror of a removed context of the same name.
 func (cs *Contexts) AddRemote(name, api, id string) (Context, error) {
 	c, err := cs.Add(name)
 	if err != nil {

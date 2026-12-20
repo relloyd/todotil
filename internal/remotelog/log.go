@@ -12,7 +12,8 @@
 // touched item as this process last saw it. If another client got there
 // first, the server answers with the transactions this process missed and fn
 // runs again on them; the Service then recomputes, exactly as it does when
-// another local process wins the file lock.
+// another local process wins the file lock. Optimistic is about conflicts,
+// not waiting: Update returns only once the server has answered.
 package remotelog
 
 import (
@@ -85,6 +86,11 @@ type Options struct {
 	Server string
 	// Timeout overrides Timeout.
 	Timeout time.Duration
+	// Lenient opens from the mirror when the server refuses the token or
+	// the context (other than for a newer format), as it does when the
+	// server can't be reached, rather than failing. Status reports why.
+	// The TUI uses it so the app always starts.
+	Lenient bool
 }
 
 // Status is the connection as last seen.
@@ -124,8 +130,22 @@ type Log struct {
 // Open loads the mirror, then fetches what is new on the server. If the
 // server can't be reached, the log still opens, offline, from the mirror;
 // Status says so and writes fail with an *OfflineError. A refused token or a
-// context in a newer format fails Open.
+// context in a newer format fails Open, unless o.Lenient.
 func Open(ctx context.Context, o Options) (*Log, []todo.Event, error) {
+	l, events, err := open(ctx, o, false)
+	if errors.Is(err, errMirrorAhead) {
+		// The server has fewer transactions than the mirror, say after a
+		// restore from backup. The server is the truth and the mirror only
+		// a cache, so start the mirror again.
+		l, events, err = open(ctx, o, true)
+	}
+	return l, events, err
+}
+
+func open(ctx context.Context, o Options, fresh bool) (*Log, []todo.Event, error) {
+	if err := claimMirror(o.Mirror, o.Client.API, o.Context, fresh); err != nil {
+		return nil, nil, err
+	}
 	mirror, loaded, err := store.Open(o.Mirror)
 	if err != nil {
 		return nil, nil, err
@@ -152,13 +172,24 @@ func Open(ctx context.Context, o Options) (*Log, []todo.Event, error) {
 	events = append(events, fetched...)
 	switch {
 	case err == nil:
-		l.setStatus(nil)
-	case errors.Is(err, ErrOffline):
-		l.setStatus(err)
+		l.setStatus(nil, l.head)
+	case errors.Is(err, ErrOffline), o.Lenient && refused(err):
+		l.setStatus(err, l.head)
 	default:
+		_ = mirror.Close()
 		return nil, nil, err
 	}
 	return l, events, nil
+}
+
+// errMirrorAhead means the server's head is behind the mirror's.
+var errMirrorAhead = errors.New("the mirror is ahead of the server")
+
+// refused reports whether err is the server refusing the token or the
+// context, other than for a newer format, which must never be read.
+func refused(err error) bool {
+	var re *remote.Error
+	return errors.Is(err, ErrSignIn) || (errors.As(err, &re) && re.Code != remote.CodeClientTooOld)
 }
 
 // Close releases the mirror. A running Run must be stopped first.
@@ -174,7 +205,9 @@ func (l *Log) Status() Status {
 	return l.status
 }
 
-func (l *Log) setStatus(err error) {
+// setStatus records the outcome of a request. head is l.head, read by a
+// caller holding mu (setStatus holds only pmu).
+func (l *Log) setStatus(err error, head uint64) {
 	l.pmu.Lock()
 	defer l.pmu.Unlock()
 	online := err == nil
@@ -184,7 +217,7 @@ func (l *Log) setStatus(err error) {
 	}
 	l.status.Checked = now
 	l.status.Online, l.status.Err = online, err
-	l.status.Head = l.head
+	l.status.Head = head
 }
 
 // note records an event's effect on item versions. Callers hold mu, or own
@@ -267,11 +300,11 @@ func (l *Log) Update(fn func(foreign []todo.Event) ([]todo.Event, error)) error 
 		var ce *remote.ConflictError
 		switch {
 		case err == nil:
-			l.setStatus(nil)
 			l.committed(res.Seq, events, ids)
+			l.setStatus(nil, l.head)
 			return nil
 		case errors.As(err, &ce):
-			l.setStatus(nil)
+			l.setStatus(nil, l.head)
 			before := l.head
 			if foreign, err = l.addLocked(ce.Page.Txs); err != nil {
 				return err
@@ -282,7 +315,7 @@ func (l *Log) Update(fn func(foreign []todo.Event) ([]todo.Event, error)) error 
 		default:
 			err = l.classify(err)
 			if errors.Is(err, ErrOffline) || errors.Is(err, ErrSignIn) {
-				l.setStatus(err)
+				l.setStatus(err, l.head)
 			}
 			return err
 		}
@@ -354,6 +387,9 @@ func (l *Log) catchUpLocked(ctx context.Context) ([]todo.Event, error) {
 		if err != nil {
 			return out, l.classify(err)
 		}
+		if page.Head < l.head {
+			return out, fmt.Errorf("%s has %d transactions and this machine's copy %d: %w", l.server, page.Head, l.head, errMirrorAhead)
+		}
 		f, err := l.addLocked(page.Txs)
 		out = append(out, f...)
 		if err != nil || !page.More {
@@ -413,6 +449,9 @@ func (l *Log) addLocked(txs []remote.Tx) ([]todo.Event, error) {
 	return unseen, nil
 }
 
+// longPoll is how long Run asks the server to hold a read open.
+const longPoll = 25 * time.Second
+
 // Run reads new transactions in the background until ctx ends, with long
 // polls, so Poll has them ready. While the server can't be reached it
 // retries with a growing pause.
@@ -422,12 +461,20 @@ func (l *Log) Run(ctx context.Context) {
 		l.mu.Lock()
 		after := l.head
 		l.mu.Unlock()
-		page, err := l.client.Read(ctx, l.id, after, pageSize, 25*time.Second)
+		// A deadline, so a connection that died without a reset (a laptop
+		// that slept) can't hold the reader for as long as TCP takes to
+		// notice.
+		rctx, cancel := context.WithTimeout(ctx, longPoll+l.timeout)
+		page, err := l.client.Read(rctx, l.id, after, pageSize, longPoll)
+		cancel()
 		if ctx.Err() != nil {
 			return
 		}
+		if err == nil && page.Head < after {
+			err = fmt.Errorf("%s has %d transactions and this machine's copy %d: reopen the context (%w)", l.server, page.Head, after, errMirrorAhead)
+		}
 		if err != nil {
-			l.setStatus(l.classify(err))
+			l.setStatus(l.classify(err), after)
 			select {
 			case <-ctx.Done():
 				return
@@ -439,9 +486,10 @@ func (l *Log) Run(ctx context.Context) {
 		pause = time.Second
 		l.mu.Lock()
 		f, err := l.addLocked(page.Txs)
+		head := l.head
 		l.mu.Unlock()
 		l.queue(f)
-		l.setStatus(err)
+		l.setStatus(err, head)
 	}
 }
 

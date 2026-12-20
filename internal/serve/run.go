@@ -52,6 +52,7 @@ func Run(ctx context.Context, o Options) error {
 		IdleTimeout:       2 * time.Minute,
 		// No WriteTimeout: long polls hold requests for up to 30s.
 	}
+	srv.RegisterOnShutdown(h.Stop) // answer long polls now, not in 30s
 	fmt.Fprintf(o.Log, "todotil serve: listening on http://%s (data in %s)\n", ln.Addr(), o.Dir)
 	if o.Ready != nil {
 		o.Ready(ln.Addr().String())

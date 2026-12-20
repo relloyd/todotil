@@ -188,6 +188,10 @@ func TestTokenFile(t *testing.T) {
 
 func TestRunServesAndStops(t *testing.T) {
 	dir := t.TempDir()
+	tf, err := OpenTokenFile(filepath.Join(dir, "tokens"))
+	require.NoError(t, err)
+	tok, err := tf.NewToken("t", false)
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
@@ -199,6 +203,20 @@ func TestRunServesAndStops(t *testing.T) {
 	d, _, err := remote.Discover(ctx, nil, "http://"+addr)
 	require.NoError(t, err)
 	assert.Equal(t, "http://"+addr+"/v1/", d.API)
+
+	// A long poll in flight doesn't hold up shutdown.
+	c := &remote.Client{API: d.API, Token: tok}
+	cx, err := c.CreateContext(context.Background(), "Polled", "")
+	require.NoError(t, err)
+	polled := make(chan error, 1)
+	go func() {
+		_, err := c.Read(context.Background(), cx.ID, 0, 0, 30*time.Second)
+		polled <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
 	cancel()
 	require.NoError(t, <-done)
+	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.NoError(t, <-polled, "the poll got an answer, not a cut connection")
 }

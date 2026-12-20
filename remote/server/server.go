@@ -60,7 +60,14 @@ type Server struct {
 	mux      *http.ServeMux
 	waiters  notifier
 	failures failures
+	stopping chan struct{}
+	stopOnce sync.Once
 }
+
+// Stop answers every waiting long poll at once, with what it has, so a
+// graceful shutdown needn't wait out their timeouts. Register it with
+// http.Server.RegisterOnShutdown. New long polls then answer at once too.
+func (s *Server) Stop() { s.stopOnce.Do(func() { close(s.stopping) }) }
 
 // New builds a Server. Store and Auth are required.
 func New(cfg Config) *Server {
@@ -82,7 +89,7 @@ func New(cfg Config) *Server {
 	if cfg.ClientIP == nil {
 		cfg.ClientIP = remoteHost
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), stopping: make(chan struct{})}
 	p := s.apiPath()
 	s.mux.HandleFunc("GET "+remote.WellKnownPath, s.discovery)
 	s.mux.HandleFunc("POST "+p+"device", s.deviceStart)
@@ -405,6 +412,11 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, p Principal) {
 			return
 		}
 		left := time.Until(deadline)
+		select {
+		case <-s.stopping:
+			left = 0
+		default:
+		}
 		if len(txs) > 0 || left <= 0 {
 			more := len(txs) > limit
 			if more {
@@ -419,6 +431,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, p Principal) {
 			t.Stop()
 			return
 		case <-woken:
+		case <-s.stopping:
 		case <-t.C:
 		}
 		t.Stop()

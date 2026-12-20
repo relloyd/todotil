@@ -69,8 +69,9 @@ func TestSwitchContextCatchesUpWithAgents(t *testing.T) {
 	require.NoError(t, err)
 	work, err := cs.Find("work")
 	require.NoError(t, err)
-	agent, _, _, err := Open(h.m.home().For(work), config.DefaultSettings())
+	o, err := Open(h.m.home(), work, config.DefaultSettings())
 	require.NoError(t, err)
+	agent := o.Service
 	agent.Actor = "claude-1"
 	_, err = agent.Add("agent work", todo.Now, "", todo.Now)
 	require.NoError(t, err)

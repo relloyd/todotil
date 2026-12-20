@@ -63,6 +63,32 @@ func TestContextsAddRenameDefaultRemove(t *testing.T) {
 	assert.Equal(t, []string{"personal", "work"}, cs.Names())
 }
 
+// TestContextsAddAfterRename checks that a context's old name can come
+// back as a new context: the renamed one keeps its directory, so the new
+// one gets another.
+func TestContextsAddAfterRename(t *testing.T) {
+	p := Paths{Home: t.TempDir()}
+	_, err := UpdateContexts(p, func(cs *Contexts) error {
+		if _, err := cs.Add("work"); err != nil {
+			return err
+		}
+		if err := cs.Rename("work", "old-work"); err != nil {
+			return err
+		}
+		_, err := cs.AddRemote("work", "https://todo.example.com/v1/", "work")
+		return err
+	})
+	require.NoError(t, err)
+	cs, err := LoadContexts(p)
+	require.NoError(t, err)
+	old, err := cs.Find("old-work")
+	require.NoError(t, err)
+	work, err := cs.Find("work")
+	require.NoError(t, err)
+	assert.Equal(t, "contexts/work", old.Dir)
+	assert.Equal(t, "contexts/work-2", work.Dir)
+}
+
 func TestContextsRefusals(t *testing.T) {
 	cs := DefaultContexts()
 	for _, name := range []string{"", "Work", "-x", "a b", "../x", "x/y", "abcdefghijklmnopqrstuvwxyz0123456"} {

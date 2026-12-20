@@ -147,16 +147,17 @@ func runTUI(home config.Paths, requested, env string) error {
 		warnings = append(warnings, err.Error())
 	}
 
-	svc, log, openWarnings, err := ui.Open(paths, settings)
+	opened, err := ui.Open(home, current, settings)
 	if err != nil {
 		return err
 	}
-	defer log.Close()
-	warnings = append(warnings, openWarnings...)
+	defer opened.Log.Close()
+	warnings = append(warnings, opened.Warnings...)
 
 	model := ui.New(ui.Deps{
-		Service:   svc,
-		Log:       log,
+		Service:   opened.Service,
+		Log:       opened.Log,
+		Remote:    opened.Remote,
 		Paths:     paths,
 		Context:   current.Name,
 		Settings:  settings,

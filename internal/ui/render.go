@@ -152,6 +152,9 @@ func (m *Model) headerTabs() (string, []int) {
 	if badge := m.contextBadge(); badge != "" {
 		title += badge
 	}
+	if badge := m.offlineBadge(); badge != "" {
+		title += " " + badge
+	}
 	b.WriteString(title)
 	b.WriteString(" ")
 	x := lipgloss.Width(title) + 1

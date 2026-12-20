@@ -21,9 +21,9 @@ import (
 	"github.com/relloyd/todotil/todo"
 )
 
-// FormatVersion is written in the header of every log file. Version 3 added
-// rejection outcomes to items.
-const FormatVersion = 3
+// FormatVersion is written in the header of every log file. It is
+// todo.FormatVersion, kept here for the store's own readers.
+const FormatVersion = todo.FormatVersion
 
 // DefaultMaxFileSize is the size after which a new log file is started.
 const DefaultMaxFileSize = 10 << 20

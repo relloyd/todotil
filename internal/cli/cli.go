@@ -4,6 +4,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -48,6 +49,8 @@ type Env struct {
 	Getenv  func(string) string
 	// Now overrides the clock in tests.
 	Now func() time.Time
+	// Ctx stops long-running commands (serve); nil means on SIGINT or SIGTERM.
+	Ctx context.Context
 }
 
 type command struct {
@@ -70,6 +73,8 @@ func init() {
 		{"context", "context [list | new NAME | rename OLD NEW | default NAME | rm NAME] [--json]", runContext},
 		{"export", "export > FILE.jsonl   (every item and cached link title, one event per line)", runExport},
 		{"import", "import FILE.jsonl|-  (into an empty context) [--json]", runImport},
+		{"serve", "serve [--listen ADDR] [--dir DIR] [--tokens FILE] [--api URL]   (reference server; see docs/design/remote-protocol.md)\n" +
+			"  todotil serve token [list | new NAME [--read-only] | rm NAME]", runServe},
 		{"help", "help [agents]", runHelp},
 	}
 }

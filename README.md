@@ -92,6 +92,27 @@ todotil import personal.jsonl --context copy   # into an empty context
 
 `todotil context rm NAME` only forgets a context: its files stay on disk.
 
+## Running a sync server
+
+Sharing contexts between machines is being built. Its protocol is in
+[docs/design/remote-protocol.md](docs/design/remote-protocol.md). The
+server half ships now. Signing a client in to it comes in a later release.
+
+```sh
+todotil serve token new laptop       # prints a token once; only its hash is kept
+todotil serve token list
+todotil serve token rm laptop        # takes effect at once, no restart
+todotil serve                        # listens on 127.0.0.1:8484
+todotil serve --listen :8484 --dir /srv/todotil --tokens /srv/todotil/tokens
+```
+
+Clients accept plain HTTP only for localhost. Elsewhere, put the server
+behind a reverse proxy that terminates TLS. The proxy should pass `Host` and
+`X-Forwarded-Proto` through, or else start the server with
+`--api https://todo.example.com/v1/`. Long polls hold requests open for up
+to 30 seconds, so the proxy must not buffer responses. Behind a proxy every
+client shares one limit on failed sign-ins.
+
 ## Files
 
 | Path | Contents |
@@ -104,5 +125,6 @@ todotil import personal.jsonl --context copy   # into an empty context
 | `contexts.toml` | the list of contexts, once you add one |
 | `contexts/<name>/` | each further context's `data/`, `backups/` and draft |
 | `last-context` | the context the app reopens in |
+| `server/data/`, `server/tokens` | `todotil serve`'s contexts and token hashes |
 
 See [AGENTS.md](AGENTS.md) for architecture and development notes.

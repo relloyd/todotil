@@ -10,6 +10,12 @@ import (
 	"time"
 )
 
+// FormatVersion is the data format this package reads and writes: the
+// version of the item JSON inside events. Raise it whenever items gain
+// fields an older binary would drop when it rewrites a snapshot. Version 3
+// added rejection outcomes; 2 added claims, notes and created_by.
+const FormatVersion = 3
+
 // Event is one line of the append-only log.
 type Event struct {
 	Time time.Time `json:"t"`

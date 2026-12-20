@@ -73,6 +73,10 @@ Bubble Tea v2 notes that caught us out or are easy to forget:
 main.go                   global flags, legacy-lock check, dispatch to a CLI command or the TUI
 todo                      domain (public, for servers): Item, Board (state + view queries), Service (operations, undo),
                           claims.go (agent claims/notes), checkbox sync
+remote                    remote protocol (public): wire types, Event (item JSON kept opaque), HTTP client
+remote/server             the protocol's HTTP handler over Store and Auth interfaces (public, for other servers)
+remote/remotetest         conformance kit: remotetest.Run(t, Target) checks any server against the spec
+internal/serve            `todotil serve`: FileStore (a JSONL file per context), TokenFile (hashed tokens), Run
 internal/store            JSONL event log shared between processes (split files, per-write lock), backups/prune
 internal/cli              agent/script subcommands, JSON output, exit codes, `help agents` guide
 internal/config           config.toml, keys.toml (Actions + KeyMap), theme.toml (palettes),
@@ -86,13 +90,17 @@ internal/ui               Bubble Tea model: model.go (dispatch), render.go, edit
 
 Keep the dependency direction: `ui, cli → todo, store, config, links`.
 `store → todo` for the `Event` type only. `todo` imports nothing from this
-repo.
+repo. `remote → todo`, `remote/server → remote`, `internal/serve →
+remote/server`, and `cli → serve`. Nothing under `remote` imports
+`internal/`.
 
-`todo` is the one public package, so that a server for the remote protocol
-([docs/design/remote-protocol.md](docs/design/remote-protocol.md)) can run
-the same rules as the TUI. It makes **no compatibility promise** before 1.0:
-change it freely, but keep it free of storage, UI and CLI concerns. Everything
-else stays under `internal/`.
+`todo`, `remote`, `remote/server` and `remote/remotetest` are public, so
+that another server for the remote protocol
+([docs/design/remote-protocol.md](docs/design/remote-protocol.md)) can reuse
+the handler, run the same rules as the TUI and prove itself with the kit.
+They make **no compatibility promise** before 1.0: change them freely, but
+keep `todo` free of storage, UI and CLI concerns. Everything else stays
+under `internal/`.
 
 ## Architecture and invariants
 
@@ -127,9 +135,10 @@ write wins. Rules:
   item still is the `After` pointer that action produced. Otherwise it returns
   `UndoConflictError` and the entry is dropped. Agent operations are never
   recorded (`record=false`). Navigation (jumps) and link titles aren't undoable.
-- Bump `store.FormatVersion` whenever items gain fields an older binary would
-  drop when it rewrites a snapshot. It is 3 now: rejection fields were added
-  after v2 added claims, notes and `created_by`/`completed_by`.
+- Bump `todo.FormatVersion` (which `store.FormatVersion` follows) whenever
+  items gain fields an older binary would drop when it rewrites a snapshot.
+  It is 3 now: rejection fields were added after v2 added claims, notes and
+  `created_by`/`completed_by`.
   - Older binaries refuse newer files, and that behaviour is deliberate.
   - The first append after an upgrade starts a new file with the new header,
     because appending newer events under an older header would let old binaries
@@ -175,6 +184,27 @@ keep their data where it was and nothing is moved. Rules:
   and `Sync`s on switching back. Link-title fetches carry the service that
   asked, so a late answer lands in the right board. Daily backups cover every
   context with a data directory, opened or not.
+
+**Remote protocol server** (`remote/server`, served by `todotil serve`).
+- The spec is the contract. Change `docs/design/remote-protocol.md` and the
+  kit (`remote/remotetest`) along with any behaviour change, and keep
+  `internal/serve`'s `TestConformance` passing.
+- Servers read only an event's envelope (`op`, the item's ID, `url`,
+  `title`, `by`). `remote.Event` keeps the rest as raw JSON. Never decode
+  items into `todo.Item` on the server side, because item fields from a
+  newer client would be dropped. `OpaqueItems` in the kit checks this.
+- `Store.Append` calls `decide` under the store's write lock, with the
+  context's current versions and keys. Every check that must be atomic with
+  the write (idempotency key, format, `base` versions) lives in `decide`, so
+  a store only has to serialise appends per context.
+- The idempotency key is checked before `base`, so a resend whose answer was
+  lost gets `200 duplicate` even when its base is now stale.
+- `FileStore` fsyncs each transaction before answering and cuts a torn last
+  line at start (it was never acknowledged). It holds an exclusive lock on
+  its directory: one server per data directory.
+- `TokenFile` keeps SHA-256 hashes only, refuses a file group or others can
+  read, and re-reads it when its size or mtime changes, so `serve token`
+  commands take effect without a restart.
 
 **IDs.**
 - New item IDs are 16 random hex characters.
@@ -317,6 +347,10 @@ Anything older than `backup_keep_days` (10) is pruned.
   - `cli` tests run `Run()` in goroutines. Each call opens its own `Log`, so
     they contend for the flock like separate processes
     (`TestConcurrentClaimNext`).
+- Remote protocol: `internal/serve` runs the whole conformance kit against
+  `server.New` over a `FileStore` in `httptest`, plus restart, torn-write and
+  token-file tests. Use `todo`-free JSON in kit tests where a server must not
+  interpret something (see `opaqueItems`).
 - End-to-end: start the TUI in tmux on a scratch home, run `bin/todotil --home
   … claim/done …` in the shell, then `capture-pane`. That's how the live-reload,
   unassign and already-done paths were verified.

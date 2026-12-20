@@ -156,10 +156,13 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	if err != nil {
 		return nil, err
 	}
-	u := base.ResolveReference(&url.URL{Path: path})
-	if i := strings.IndexByte(path, '?'); i >= 0 {
-		u = base.ResolveReference(&url.URL{Path: path[:i], RawQuery: path[i+1:]})
+	// path is already escaped (IDs go through url.PathEscape), so parse it
+	// rather than put it in URL.Path, which would escape it a second time.
+	ref, err := url.Parse(path)
+	if err != nil {
+		return nil, err
 	}
+	u := base.ResolveReference(ref)
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return nil, err

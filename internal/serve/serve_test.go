@@ -2,9 +2,14 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,15 +23,16 @@ import (
 )
 
 type fixture struct {
+	opts   []func(*server.Config)
 	dir    string
 	tokens *TokenFile
 	store  *FileStore
 	srv    *httptest.Server
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T, opts ...func(*server.Config)) *fixture {
 	t.Helper()
-	f := &fixture{dir: t.TempDir()}
+	f := &fixture{dir: t.TempDir(), opts: opts}
 	var err error
 	f.tokens, err = OpenTokenFile(filepath.Join(f.dir, "tokens"))
 	require.NoError(t, err)
@@ -39,10 +45,14 @@ func (f *fixture) start(t *testing.T) {
 	var err error
 	f.store, err = OpenFileStore(filepath.Join(f.dir, "data"))
 	require.NoError(t, err)
-	f.srv = httptest.NewServer(server.New(server.Config{
+	cfg := server.Config{
 		Store: f.store, Auth: f.tokens, Name: "test", PollEvery: 50 * time.Millisecond,
 		Logf: t.Logf,
-	}))
+	}
+	for _, o := range f.opts {
+		o(&cfg)
+	}
+	f.srv = httptest.NewServer(server.New(cfg))
 	t.Cleanup(f.stop)
 }
 
@@ -184,6 +194,141 @@ func TestTokenFile(t *testing.T) {
 	require.NoError(t, os.Chmod(path, 0o644))
 	_, err = OpenTokenFile(path)
 	assert.ErrorContains(t, err, "chmod 600")
+}
+
+// TestTokenFileSameSizeRewrite is `serve token rm` then `serve token new`
+// with the same name, within one tick of a coarse mtime: the file keeps
+// its size and mtime, but the running server must drop the revoked token.
+func TestTokenFileSameSizeRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens")
+	tf, err := OpenTokenFile(path)
+	require.NoError(t, err)
+	ctx := context.Background()
+	old, err := tf.NewToken("laptop", false)
+	require.NoError(t, err)
+
+	tick := time.Now().Truncate(time.Second)
+	require.NoError(t, os.Chtimes(path, tick, tick))
+	tf.now = func() time.Time { return tick.Add(time.Second) }
+	_, err = tf.Authenticate(ctx, old)
+	require.NoError(t, err)
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+
+	cmd, err := OpenTokenFile(path)
+	require.NoError(t, err)
+	require.NoError(t, cmd.RemoveToken("laptop"))
+	fresh, err := cmd.NewToken("laptop", false)
+	require.NoError(t, err)
+	require.NoError(t, os.Chtimes(path, tick, tick))
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, before.Size(), after.Size())
+
+	_, err = tf.Authenticate(ctx, old)
+	assert.ErrorIs(t, err, server.ErrUnauthenticated, "the revoked token is refused")
+	_, err = tf.Authenticate(ctx, fresh)
+	assert.NoError(t, err)
+}
+
+// TestAppendRaisesFormatBeforeTheLine checks that a format-raising write
+// saves the format first, so a crash after the line can't leave newer data
+// under an older format, and that a failed write leaves no line behind.
+func TestAppendRaisesFormatBeforeTheLine(t *testing.T) {
+	f := newFixture(t, func(c *server.Config) { c.MaxFormat = todo.FormatVersion + 1 })
+	tok := f.token(t, "laptop", false)
+	ctx := context.Background()
+	c := f.client(t, tok)
+	cx, err := c.CreateContext(ctx, "Personal", "")
+	require.NoError(t, err)
+
+	syncFile = func(*os.File) error { return errors.New("disk on fire") }
+	t.Cleanup(func() { syncFile = (*os.File).Sync })
+	c.Format = todo.FormatVersion + 1
+	_, err = c.Append(ctx, cx.ID, remote.Append{Key: "k1", Base: map[string]uint64{"a1": 0}, Events: put(t, "a1")})
+	require.Error(t, err)
+
+	b, err := os.ReadFile(filepath.Join(f.dir, "data", cx.ID, "context.json"))
+	require.NoError(t, err)
+	var meta contextMeta
+	require.NoError(t, json.Unmarshal(b, &meta))
+	assert.Equal(t, todo.FormatVersion+1, meta.Format, "the format is saved before the line is written")
+	tx, err := os.ReadFile(filepath.Join(f.dir, "data", cx.ID, "tx.jsonl"))
+	require.NoError(t, err)
+	assert.Empty(t, tx, "the failed line is cut back off")
+}
+
+// TestAppendRefusedAfterAFailedCut checks that when a failed write can't be
+// cut back off, the context refuses further appends rather than writing
+// after the fragment, which a restart couldn't repair.
+func TestAppendRefusedAfterAFailedCut(t *testing.T) {
+	f := newFixture(t)
+	tok := f.token(t, "laptop", false)
+	ctx := context.Background()
+	c := f.client(t, tok)
+	cx, err := c.CreateContext(ctx, "Personal", "")
+	require.NoError(t, err)
+
+	syncFile = func(*os.File) error { return errors.New("disk on fire") }
+	truncateFile = func(*os.File, int64) error { return errors.New("still on fire") }
+	t.Cleanup(func() { syncFile, truncateFile = (*os.File).Sync, (*os.File).Truncate })
+	_, err = c.Append(ctx, cx.ID, remote.Append{Key: "k1", Base: map[string]uint64{"a1": 0}, Events: put(t, "a1")})
+	require.Error(t, err)
+
+	syncFile, truncateFile = (*os.File).Sync, (*os.File).Truncate
+	_, err = c.Append(ctx, cx.ID, remote.Append{Key: "k2", Base: map[string]uint64{"a2": 0}, Events: put(t, "a2")})
+	require.Error(t, err, "the context refuses appends until a restart")
+	p, err := c.Read(ctx, cx.ID, 0, 0, 0)
+	require.NoError(t, err, "reads still work")
+	assert.Equal(t, uint64(0), p.Head)
+}
+
+// TestImport covers the import's format, error line numbers and names
+// counted in characters.
+func TestImport(t *testing.T) {
+	newer := todo.FormatVersion + 1
+	f := newFixture(t, func(c *server.Config) { c.MaxFormat = newer })
+	tok := f.token(t, "laptop", false)
+	ctx := context.Background()
+	c := f.client(t, tok)
+
+	t.Run("the meta line's format counts", func(t *testing.T) {
+		cx, err := c.CreateContext(ctx, "Import", "")
+		require.NoError(t, err)
+		_, err = c.Import(ctx, cx.ID, "k1", []todo.Event{
+			{Op: todo.OpMeta, Version: newer},
+			{Op: todo.OpPut, Item: &todo.Item{ID: "b1", Title: "b1", State: todo.Now}},
+		})
+		require.NoError(t, err)
+		got, err := c.Context(ctx, cx.ID)
+		require.NoError(t, err)
+		assert.Equal(t, newer, got.Format, "a client sending format %d imported format %d data", todo.FormatVersion, newer)
+	})
+
+	t.Run("errors name the line", func(t *testing.T) {
+		cx, err := c.CreateContext(ctx, "Bad import", "")
+		require.NoError(t, err)
+		body := strings.NewReader("{\"op\":\"meta\",\"v\":3}\n\n{not json\n")
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.API+"contexts/"+cx.ID+"/import", body)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set(remote.HeaderIdempotency, "k2")
+		req.Header.Set(remote.HeaderFormat, "3")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Contains(t, string(b), "line 3:")
+	})
+
+	t.Run("names are counted in characters", func(t *testing.T) {
+		_, err := c.CreateContext(ctx, strings.Repeat("仕", 100), "kanji")
+		require.NoError(t, err)
+		_, err = c.CreateContext(ctx, strings.Repeat("仕", 101), "kanji2")
+		assert.Error(t, err)
+	})
 }
 
 func TestRunServesAndStops(t *testing.T) {

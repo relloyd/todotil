@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/relloyd/todotil/remote"
 	"github.com/relloyd/todotil/todo"
@@ -31,8 +32,9 @@ type Config struct {
 	Auth  Auth
 	// Devices enables device sign-in; nil leaves it out of discovery.
 	Devices DeviceFlow
-	// API is the public URL of the API, ending in "/", for discovery.
-	// Empty derives it from each request's host, with path /v1/.
+	// API is the public URL of the API, for discovery. Routes are served
+	// under its path, or under /v1/ when it has none. Empty derives it from
+	// each request's host, with path /v1/.
 	API string
 	// Limits bounds requests; zero fields take remote.DefaultLimits.
 	Limits remote.Limits
@@ -86,6 +88,7 @@ func New(cfg Config) *Server {
 		cfg.Logf = log.Printf
 	}
 	cfg.PollEvery = cmp.Or(cfg.PollEvery, 2*time.Second)
+	cfg.API = normaliseAPI(cfg.API)
 	if cfg.ClientIP == nil {
 		cfg.ClientIP = remoteHost
 	}
@@ -118,10 +121,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
+// normaliseAPI gives a configured API URL a path ending in "/", using
+// /v1/ when it has none, so the routes and the URL in discovery agree.
+func normaliseAPI(api string) string {
+	if api == "" {
+		return ""
+	}
+	u, err := url.Parse(api)
+	if err != nil {
+		return api
+	}
+	if u.Path == "" {
+		u.Path = "/v1/"
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/") + "/"
+	u.RawPath = ""
+	return u.String()
+}
+
 func (s *Server) apiPath() string {
 	if s.cfg.API != "" {
-		if u, err := url.Parse(s.cfg.API); err == nil && u.Path != "" {
-			return strings.TrimSuffix(u.Path, "/") + "/"
+		if u, err := url.Parse(s.cfg.API); err == nil {
+			return u.Path
 		}
 	}
 	return "/v1/"
@@ -129,7 +150,7 @@ func (s *Server) apiPath() string {
 
 func (s *Server) apiURL(r *http.Request) string {
 	if s.cfg.API != "" {
-		return strings.TrimSuffix(s.cfg.API, "/") + "/"
+		return s.cfg.API
 	}
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
@@ -288,7 +309,7 @@ func (s *Server) createContext(w http.ResponseWriter, r *http.Request, p Princip
 		return
 	}
 	name := strings.TrimSpace(in.Name)
-	if name == "" || len(name) > 100 {
+	if name == "" || utf8.RuneCountInString(name) > 100 {
 		writeError(w, http.StatusBadRequest, remote.CodeBadRequest, "a context needs a name of up to 100 characters")
 		return
 	}
@@ -310,7 +331,7 @@ func (s *Server) renameContext(w http.ResponseWriter, r *http.Request, p Princip
 		return
 	}
 	name := strings.TrimSpace(in.Name)
-	if name == "" || len(name) > 100 {
+	if name == "" || utf8.RuneCountInString(name) > 100 {
 		writeError(w, http.StatusBadRequest, remote.CodeBadRequest, "a context needs a name of up to 100 characters")
 		return
 	}
@@ -735,14 +756,18 @@ func (s *Server) importTx(w http.ResponseWriter, r *http.Request, p Principal) {
 	sc := bufio.NewScanner(r.Body)
 	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	var events []remote.Event
-	for sc.Scan() {
+	// The context takes the newest format in the file or the client's,
+	// whichever is higher, so older clients can't read data newer than
+	// the format the context reports.
+	format := f
+	for n := 1; sc.Scan(); n++ {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
 		}
 		var e remote.Event
 		if err := json.Unmarshal(line, &e); err != nil {
-			writeError(w, http.StatusBadRequest, remote.CodeBadRequest, "line "+strconv.Itoa(len(events)+1)+": "+err.Error())
+			writeError(w, http.StatusBadRequest, remote.CodeBadRequest, "line "+strconv.Itoa(n)+": "+err.Error())
 			return
 		}
 		if e.Op == todo.OpMeta {
@@ -750,6 +775,7 @@ func (s *Server) importTx(w http.ResponseWriter, r *http.Request, p Principal) {
 				writeError(w, http.StatusConflict, remote.CodeServerTooOld, fmt.Sprintf("the import is format %d; this server accepts up to %d", e.Format, s.cfg.MaxFormat))
 				return
 			}
+			format = max(format, e.Format)
 			continue
 		}
 		events = append(events, e)
@@ -794,7 +820,7 @@ func (s *Server) importTx(w http.ResponseWriter, r *http.Request, p Principal) {
 			return nil, 0, err
 		}
 		seq = 1
-		return &Stored{Tx: tx, Hash: hash}, f, nil
+		return &Stored{Tx: tx, Hash: hash}, format, nil
 	})
 	switch {
 	case errors.Is(err, errKeyReused):

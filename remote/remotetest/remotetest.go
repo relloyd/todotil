@@ -67,6 +67,7 @@ func Run(t *testing.T, tg Target) {
 	t.Run("OpaqueItems", s.opaqueItems)
 	t.Run("Formats", s.formats)
 	t.Run("ImportExport", s.importExport)
+	t.Run("ImportFormat", s.importFormat)
 	t.Run("NoItemWonTwice", s.noItemWonTwice)
 	t.Run("ReadOnly", s.readOnly)
 	t.Run("SignOut", s.signOut)
@@ -487,6 +488,27 @@ func (s *suite) importExport(t *testing.T) {
 	p, err := c.Read(ctx, cx.ID, 0, 0, 0)
 	require.NoError(t, err)
 	assert.Equal(t, p.Txs, txs, "export is the whole history")
+}
+
+// importFormat checks that an import's meta line counts towards the
+// context's format, so a client can't store newer data under an older
+// format. It needs a server that accepts more than one format.
+func (s *suite) importFormat(t *testing.T) {
+	min, max := s.disc.Formats.Min, s.disc.Formats.Max
+	if max <= min {
+		t.Skip("the server accepts one format")
+	}
+	ctx := context.Background()
+	c := s.client(s.tg.Token)
+	c.Format = min
+	cx := s.fresh(t, c)
+	_, err := c.Import(ctx, cx.ID, newKey(), []todo.Event{
+		{Op: todo.OpMeta, Version: max}, put("jjjj0001", "newer", ""),
+	})
+	require.NoError(t, err)
+	got, err := c.Context(ctx, cx.ID)
+	require.NoError(t, err)
+	assert.Equal(t, max, got.Format, "the context takes the import's format")
 }
 
 // noItemWonTwice is the remote twin of TestConcurrentClaimNext: racers

@@ -339,6 +339,9 @@ make offline writes impossible.
   and one event per line. Only an **empty** context (head 0) accepts it,
   otherwise 409 `conflict`. The whole body becomes transaction 1. The limit
   is `limits.import_bytes`. Pass the write's key in `Idempotency-Key`.
+  `meta` lines aren't stored, but their `v` counts: the context's `format`
+  becomes the higher of the newest `v` and the client's `Todotil-Format`.
+  An error names the body's line, counting from 1.
   Migration uses this: one `put` per item, plus link titles.
 - `GET /contexts/{id}/export` returns `application/x-ndjson`, one
   transaction per line, the whole history in order. It's for backups and for

@@ -3,10 +3,12 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/atotto/clipboard"
@@ -15,7 +17,6 @@ import (
 	"github.com/relloyd/todotil/internal/config"
 	"github.com/relloyd/todotil/internal/links"
 	"github.com/relloyd/todotil/internal/store"
-	"github.com/relloyd/todotil/internal/todo"
 	"github.com/relloyd/todotil/internal/ui"
 )
 
@@ -33,6 +34,8 @@ func run() int {
 		return 1
 	}
 	home := flag.String("home", defHome, "app home directory (config, data and backups)")
+	contextName := flag.String("context", "", "context to use; without it, commands use $"+config.ContextEnv+
+		" then the default context, and the app reopens the context it showed last")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
 		cli.Run(cli.Env{Stdout: os.Stderr}, []string{"help"})
@@ -41,6 +44,13 @@ func run() int {
 	if *showVersion {
 		fmt.Println("todotil", version)
 		return 0
+	}
+	contextSet := false
+	flag.Visit(func(f *flag.Flag) { contextSet = contextSet || f.Name == "context" })
+	if contextSet && *contextName == "" {
+		// Likely an unset variable: refuse rather than open another board.
+		fmt.Fprintln(os.Stderr, "todotil: --context needs a context name")
+		return cli.ExitUsage
 	}
 	paths := config.Paths{Home: *home}
 
@@ -55,14 +65,15 @@ func run() int {
 			return cli.ExitUsage
 		}
 		return cli.Run(cli.Env{
-			Paths:  paths,
-			Stdin:  os.Stdin,
-			Stdout: os.Stdout,
-			Stderr: os.Stderr,
-			Getenv: os.Getenv,
+			Paths:   paths,
+			Context: *contextName,
+			Stdin:   os.Stdin,
+			Stdout:  os.Stdout,
+			Stderr:  os.Stderr,
+			Getenv:  os.Getenv,
 		}, args)
 	}
-	if err := runTUI(paths); err != nil {
+	if err := runTUI(paths, *contextName, strings.TrimSpace(os.Getenv(config.ContextEnv))); err != nil {
 		fmt.Fprintln(os.Stderr, "todotil:", err)
 		return 1
 	}
@@ -84,7 +95,42 @@ func prepare(paths config.Paths) error {
 	return nil
 }
 
-func runTUI(paths config.Paths) error {
+// tuiContext picks the context the TUI opens: the requested one
+// (--context), or the one it showed last, or $TODOTIL_CONTEXT (env), or
+// the default.
+//
+// Like the other config files, a contexts.toml that fails to parse doesn't
+// stop the app: it opens the home's own board, ui.New shows the parse
+// error, and UpdateContexts refuses to save over the file. last-context and
+// $TODOTIL_CONTEXT are ignored then, since they may name contexts only the
+// file knows. An explicit --context fails, naming the parse error rather
+// than calling the context unknown.
+func tuiContext(home config.Paths, requested, env string) (config.Context, error) {
+	contexts, loadErr := config.LoadContexts(home)
+	if loadErr != nil {
+		if requested != "" {
+			return config.Context{}, fmt.Errorf("can't open context %q: %w", requested, loadErr)
+		}
+		return config.DefaultContexts().Resolve("")
+	}
+	if requested == "" {
+		if last := config.ReadLastContext(home); last != "" {
+			if _, err := contexts.Find(last); err == nil {
+				requested = last
+			}
+		}
+	}
+	return contexts.Resolve(cmp.Or(requested, env))
+}
+
+// runTUI opens the context tuiContext picks.
+func runTUI(home config.Paths, requested, env string) error {
+	current, err := tuiContext(home, requested, env)
+	if err != nil {
+		return err
+	}
+	paths := home.For(current)
+
 	// Config problems are reported in the status bar rather than stopping
 	// the app; defaults are used instead.
 	var warnings []string
@@ -101,25 +147,18 @@ func runTUI(paths config.Paths) error {
 		warnings = append(warnings, err.Error())
 	}
 
-	log, loaded, err := store.Open(paths.Data())
+	svc, log, openWarnings, err := ui.Open(paths, settings)
 	if err != nil {
 		return err
 	}
 	defer log.Close()
-	if loaded.Skipped > 0 {
-		warnings = append(warnings, fmt.Sprintf("skipped %d unreadable line(s) in %s", loaded.Skipped, paths.Data()))
-	}
-	board := todo.NewBoard()
-	for _, e := range loaded.Events {
-		board.Replay(e)
-	}
+	warnings = append(warnings, openWarnings...)
 
-	svc := todo.NewService(board, log, settings.UndoDepth)
-	svc.AddAtTop = settings.NewItemsAtTop
 	model := ui.New(ui.Deps{
 		Service:   svc,
 		Log:       log,
 		Paths:     paths,
+		Context:   current.Name,
 		Settings:  settings,
 		Keys:      keys,
 		Palette:   palette,

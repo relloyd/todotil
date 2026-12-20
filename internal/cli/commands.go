@@ -448,7 +448,10 @@ func runHelp(c *ctx, args []string) error {
 	for _, cmd := range commands {
 		fmt.Fprintf(w, "  todotil %s\n", cmd.summary)
 	}
-	fmt.Fprintln(w, "\nGlobal flags go before the command: --home DIR (default ~/.config/todotil).\nOn its own, --version prints the version and exits.")
+	fmt.Fprintln(w, "\nGlobal flags go before the command: --home DIR (default ~/.config/todotil).\n"+
+		"--context NAME picks a context (a separate board) and also works after the command;\n"+
+		"without it, commands use $TODOTIL_CONTEXT, then the default context, and the app\n"+
+		"reopens the context it showed last. On its own, --version prints the version and exits.")
 	fmt.Fprintln(w, "Run `todotil help agents` for the agent workflow and exit codes.")
 	return nil
 }

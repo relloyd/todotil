@@ -17,6 +17,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.editorKey(msg)
 	case m.confirm != nil:
 		return m.confirmKey(msg)
+	case m.picker != nil:
+		return m.pickerKey(msg)
 	case m.pendingMove:
 		return m.moveKey(msg)
 	case m.mode == modeList && m.filters[m.tab].editing:
@@ -63,6 +65,8 @@ func (m *Model) globalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.openHelp()
 	case k(config.Undo):
 		return m.undo(), true
+	case k(config.SwitchContext):
+		return m.openPicker(), true
 	case k(config.SelectMode):
 		m.selectMode = true
 		return m.info("Mouse released: select text with the mouse, then press " + m.Keys.First(config.SelectMode) + " or esc"), true

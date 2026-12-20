@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -180,6 +181,12 @@ func (b *Board) LinkTitle(url string) (string, bool) {
 	t, ok := b.links[url]
 	return t, ok
 }
+
+// Links returns a copy of every cached link title, keyed by URL.
+func (b *Board) Links() map[string]string { return maps.Clone(b.links) }
+
+// LastTx is the highest transaction number replayed so far.
+func (b *Board) LastTx() uint64 { return b.lastTx }
 
 // All returns every item in creation order.
 func (b *Board) All() []*Item {

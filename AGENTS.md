@@ -75,12 +75,13 @@ internal/todo             domain: Item, Board (state + view queries), Service (o
                           claims.go (agent claims/notes), checkbox sync
 internal/store            JSONL event log shared between processes (split files, per-write lock), backups/prune
 internal/cli              agent/script subcommands, JSON output, exit codes, `help agents` guide
-internal/config           config.toml, keys.toml (Actions + KeyMap), theme.toml (palettes)
+internal/config           config.toml, keys.toml (Actions + KeyMap), theme.toml (palettes),
+                          contexts.toml (the context registry, written under a lock)
 internal/links            URL/Markdown-link detection, page-title fetcher
 internal/fuzzy            filter matching (fuzzy, by word, or exact for key bindings)
 internal/ui               Bubble Tea model: model.go (dispatch), render.go, editor.go,
                           detail.go, settings.go (settings + help), filter.go (the / prompt), actions.go,
-                          mouse.go, background.go
+                          mouse.go, background.go, contexts.go (switcher, per-context state)
 ```
 
 Keep the dependency direction: `ui, cli → todo, store, config, links`.
@@ -146,6 +147,28 @@ write wins. Rules:
   holding the lock, so no process replays half a transaction. If that cut fails
   too, the writer leaves its offset where it was and replays the surviving lines
   like everyone else. Only `backups/` is pruned.
+
+**Contexts.** A context is a separate board: its own event log, backups and
+new-item draft. `config.Paths` has `Home` (settings, keys, theme,
+`contexts.toml`, shared) and `Root` (the context's files). The first context
+lives in the home itself (`dir = "."`), so installs from before contexts
+keep their data where it was and nothing is moved. Rules:
+
+- `contexts.toml` is written only through `config.UpdateContexts`, which
+  takes `.contexts.lock`, re-reads the file and validates the result. The
+  TUI and CLI may both change it at once. Without the file there is one
+  context, `default`, and reading never creates it.
+- Renaming changes only the name, never the directory. `rm` only
+  unregisters, and refuses the default context and the one in the home.
+- The CLI resolves `--context` (before or after the command), then
+  `$TODOTIL_CONTEXT`, then `default`. The TUI uses `--context`, then
+  `last-context`, then `$TODOTIL_CONTEXT`, then `default`; the CLI never reads
+  `last-context`, so agents don't follow what the TUI shows.
+- The TUI keeps each opened context's `Service` (undo stack included),
+  cursors, filters and jumps in `Model.boards` while another is on screen,
+  and `Sync`s on switching back. Link-title fetches carry the service that
+  asked, so a late answer lands in the right board. Daily backups cover every
+  context with a data directory, opened or not.
 
 **IDs.**
 - New item IDs are 16 random hex characters.

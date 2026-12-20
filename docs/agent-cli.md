@@ -17,8 +17,23 @@ todotil done    <claim-id> [--cascade] [--note TEXT] [--json]
 todotil release <claim-id> [--reason TEXT] [--json]
 todotil note    <claim-id> TEXT [--json]
 todotil add     TEXT --as NAME [--parent ITEM-ID | --under CLAIM-ID] [--list L] [--json]
+todotil context [list | new NAME | rename OLD NEW | default NAME | rm NAME] [--json]
+todotil export  > FILE.jsonl
+todotil import  FILE.jsonl|- [--json]
 todotil help agents          # instructions to paste into other repos' AGENTS.md
 ```
+
+- **Contexts.** Each context (such as `work` or `personal`) is a separate
+  board with its own items, claims and IDs. Every command takes `--context
+  NAME`, before or after the command name. Without it, `$TODOTIL_CONTEXT`
+  decides, then the default context (`todotil context default NAME`).
+  Agents never follow the context the TUI is showing, so pass `--context`
+  whenever the work isn't in the default one. An unknown name exits 2 with
+  error code `unknown_context`.
+- **Export and import.** `export` writes the board as events, one per line
+  (a format header, one `put` per item and one `link` per cached page title).
+  `import` loads such a file into an **empty** context as one transaction.
+  IDs, claims, notes and outcomes survive.
 
 - **IDs.** Item IDs are immutable. Moving, reordering or indenting an item
   never changes its ID. A claim has its own immutable ID (`c-…`). Any unique
@@ -93,6 +108,10 @@ so a finished item keeps a record of where its work landed.
 when the user unassigns them (`U` in the TUI), or when the item is demoted to a journal note.
 
 ## Sharing data with the TUI
+
+Each context keeps its log in its own `data/` directory (the first context in
+the app home, others in `contexts/<name>/`), so everything below applies per
+context.
 
 - **Locking**
   - There is no session lock.

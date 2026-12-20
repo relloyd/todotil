@@ -75,13 +75,13 @@ func (m *Model) buildDetail() {
 		}
 		text += " " + o.At.Local().Format(dateLayout)
 		if o.By != "" {
-			text += " by " + o.By
+			text += " by " + clean(o.By)
 		}
 		meta = append(meta, st.Render(text))
 	}
 	add(strings.Join(meta, m.st.subtle.Render(" · ")), "")
 	if c := it.ActiveClaim(); c != nil {
-		add(m.st.agent.Render("● claimed by "+c.Assignee+" · "+age(m.Now().Sub(c.At))+" ago · "+c.ID)+
+		add(m.st.agent.Render("● claimed by "+clean(c.Assignee)+" · "+age(m.Now().Sub(c.At))+" ago · "+c.ID)+
 			m.st.subtle.Render("  ("+m.Keys.First(config.Unassign)+" to unassign)"), "")
 	}
 	if p := b.Get(it.Parent); p != nil {
@@ -119,7 +119,7 @@ func (m *Model) buildDetail() {
 				renderSegs(m.textSegs(k.Title, st), nil) + "  " +
 				lipgloss.NewStyle().Foreground(m.st.stateColor(k.State)).Render(strings.ToLower(where))
 			if c := k.ActiveClaim(); c != nil {
-				line += "  " + m.st.agent.Render("@"+c.Assignee)
+				line += "  " + m.st.agent.Render("@"+clean(c.Assignee))
 			}
 			add(line, k.ID)
 		}
@@ -128,7 +128,7 @@ func (m *Model) buildDetail() {
 		add("", "")
 		add(m.st.dayHeader.Render("Notes")+" "+m.st.rule.Render(strings.Repeat("─", max(0, w-6))), "")
 		for _, n := range it.Notes {
-			who := n.By
+			who := clean(n.By)
 			if who == "" {
 				who = "you"
 			}
@@ -140,11 +140,11 @@ func (m *Model) buildDetail() {
 		add("", "")
 		add(m.st.dayHeader.Render("Claims")+" "+m.st.rule.Render(strings.Repeat("─", max(0, w-7))), "")
 		for _, c := range it.Claims {
-			line := m.st.agent.Render(c.Assignee) + m.st.muted.Render("  "+c.At.Local().Format("2 Jan 15:04"))
+			line := m.st.agent.Render(clean(c.Assignee)) + m.st.muted.Render("  "+c.At.Local().Format("2 Jan 15:04"))
 			if c.Ended != nil {
 				end := string(c.End)
 				if c.Reason != "" {
-					end += ": " + c.Reason
+					end += ": " + clean(c.Reason)
 				}
 				line += m.st.muted.Render(" → " + end + " " + c.Ended.Local().Format("2 Jan 15:04"))
 			} else {

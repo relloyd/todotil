@@ -133,7 +133,7 @@ func (m *Model) unassign(it *todo.Item) tea.Cmd {
 		return m.fail(err)
 	}
 	m.refresh()
-	return m.info("Unassigned " + c.Assignee + " from " + quote(it.Title) + m.undoHint())
+	return m.info("Unassigned " + clean(c.Assignee) + " from " + quote(it.Title) + m.undoHint())
 }
 
 func (m *Model) askDelete(it *todo.Item) tea.Cmd {

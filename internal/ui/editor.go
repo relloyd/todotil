@@ -206,6 +206,12 @@ func (m *Model) editorKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *Model) handlePaste(msg tea.PasteMsg) tea.Cmd {
+	if m.picker != nil {
+		if m.picker.naming {
+			m.picker.name = append(m.picker.name, []rune(strings.ToLower(strings.TrimSpace(msg.Content)))...)
+		}
+		return nil
+	}
 	if m.editor != nil {
 		return m.updateEditorText(msg)
 	}

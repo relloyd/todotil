@@ -56,6 +56,11 @@ data in `~/.config/todotil`; override this with `--home` or `TODOTIL_HOME`.
   created and completed/rejected date, `r` reverses the order.
 - **Copy:** `y` copies the item as Markdown. `v` releases the mouse so you can
   select text.
+- **Contexts:** `C` switches between separate boards, such as work and
+  personal, or creates one with `n`. Each context has its own items, undo
+  history, backups and new-item draft; settings and keys are shared. The
+  header shows the context's name once you have more than one. The app
+  reopens in the context you used last.
 
 ## AI agents
 
@@ -72,6 +77,21 @@ Claimed items show `@claude-1 2h` in the lists, and `U` unassigns one.
 `AGENTS.md`. The full interface and its exit codes are in
 [docs/agent-cli.md](docs/agent-cli.md).
 
+## Contexts from the command line
+
+```sh
+todotil context                      # list them; * marks the one in use
+todotil context new work
+todotil context rename default personal
+todotil context default personal     # what the CLI and agents use without --context
+todotil --context work               # open the app on a context
+todotil list --context work          # every command takes --context, or set TODOTIL_CONTEXT
+todotil export > personal.jsonl      # every item and link title, one event per line
+todotil import personal.jsonl --context copy   # into an empty context
+```
+
+`todotil context rm NAME` only forgets a context: its files stay on disk.
+
 ## Files
 
 | Path | Contents |
@@ -79,7 +99,10 @@ Claimed items show `@claude-1 2h` in the lists, and `U` unassigns one.
 | `config.toml` | settings, including the History sort |
 | `keys.toml` | key bindings (also editable from settings) |
 | `theme.toml` | colour overrides on top of the chosen theme |
-| `data/events-*.jsonl` | the append-only database |
+| `data/events-*.jsonl` | the append-only database of the first context |
 | `backups/` | daily copies, the last 10 days kept |
+| `contexts.toml` | the list of contexts, once you add one |
+| `contexts/<name>/` | each further context's `data/`, `backups/` and draft |
+| `last-context` | the context the app reopens in |
 
 See [AGENTS.md](AGENTS.md) for architecture and development notes.

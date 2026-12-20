@@ -14,7 +14,7 @@ const contentTop = 2
 const doubleClick = 400 * time.Millisecond
 
 func (m *Model) handleClick(ms tea.Mouse) tea.Cmd {
-	if m.editor != nil || m.confirm != nil || ms.Button != tea.MouseLeft {
+	if m.editor != nil || m.confirm != nil || m.picker != nil || ms.Button != tea.MouseLeft {
 		return nil
 	}
 	m.pendingMove = false
@@ -87,7 +87,7 @@ func (m *Model) handleWheel(ms tea.Mouse) {
 		return
 	}
 	switch {
-	case m.editor != nil:
+	case m.editor != nil, m.picker != nil:
 	case m.mode == modeList:
 		m.moveCursor(n)
 	case m.mode == modeDetail:

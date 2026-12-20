@@ -71,7 +71,7 @@ Bubble Tea v2 notes that caught us out or are easy to forget:
 
 ```
 main.go                   global flags, legacy-lock check, dispatch to a CLI command or the TUI
-internal/todo             domain: Item, Board (state + view queries), Service (operations, undo),
+todo                      domain (public, for servers): Item, Board (state + view queries), Service (operations, undo),
                           claims.go (agent claims/notes), checkbox sync
 internal/store            JSONL event log shared between processes (split files, per-write lock), backups/prune
 internal/cli              agent/script subcommands, JSON output, exit codes, `help agents` guide
@@ -87,6 +87,12 @@ internal/ui               Bubble Tea model: model.go (dispatch), render.go, edit
 Keep the dependency direction: `ui, cli → todo, store, config, links`.
 `store → todo` for the `Event` type only. `todo` imports nothing from this
 repo.
+
+`todo` is the one public package, so that a server for the remote protocol
+([docs/design/remote-protocol.md](docs/design/remote-protocol.md)) can run
+the same rules as the TUI. It makes **no compatibility promise** before 1.0:
+change it freely, but keep it free of storage, UI and CLI concerns. Everything
+else stays under `internal/`.
 
 ## Architecture and invariants
 
@@ -285,7 +291,7 @@ Anything older than `backup_keep_days` (10) is pruned.
 ## Testing
 
 - Table-driven tests with `assert`. Use `require` when later lines would panic.
-- Domain: `internal/todo` uses a fake `memLog`, a fixed clock and sequential IDs
+- Domain: `todo` uses a fake `memLog`, a fixed clock and sequential IDs
   (`newTestService`). `TestReplayMatchesLiveState` checks that the log replays to
   exactly the live board, so keep it passing whenever you add an operation.
 - UI: `internal/ui/ui_test.go` has a `harness` that sends real

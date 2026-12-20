@@ -1,5 +1,9 @@
 // Package todo holds the domain model: items, the in-memory board built from
-// the event log, the operations that change it, and undo.
+// the event log, the operations that change it, and undo. Storage plugs in
+// through the Log interface.
+//
+// It is public so that servers for todotil's remote protocol can apply the
+// same rules as the app. Until todotil 1.0 it makes no compatibility promise.
 package todo
 
 import (

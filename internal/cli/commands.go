@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relloyd/todotil/internal/todo"
+	"github.com/relloyd/todotil/todo"
 )
 
 // shortID abbreviates an item ID to its shortest unique prefix. Output is

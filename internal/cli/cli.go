@@ -16,7 +16,7 @@ import (
 
 	"github.com/relloyd/todotil/internal/config"
 	"github.com/relloyd/todotil/internal/store"
-	"github.com/relloyd/todotil/internal/todo"
+	"github.com/relloyd/todotil/todo"
 )
 
 // Exit codes. They are part of the documented interface for agents.

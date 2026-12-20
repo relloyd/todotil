@@ -12,7 +12,7 @@ import (
 
 	"github.com/relloyd/todotil/internal/config"
 	"github.com/relloyd/todotil/internal/store"
-	"github.com/relloyd/todotil/internal/todo"
+	"github.com/relloyd/todotil/todo"
 )
 
 // Open loads a context's board from its data directory and returns a

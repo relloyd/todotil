@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/relloyd/todotil/internal/todo"
+	"github.com/relloyd/todotil/todo"
 )
 
 func TestRejectedItemIsVisibleInAgentJSON(t *testing.T) {

@@ -8,7 +8,7 @@ Today every todotil process on one machine shares the event log in
 `<home>/data`, and `flock` keeps their writes in order. This note describes
 how the same log could live in an S3 bucket, so the TUI and agents on
 different machines stay in sync. The goal is to keep the domain
-(`internal/todo`) unchanged.
+(`todo`) unchanged.
 
 ## What must carry over
 

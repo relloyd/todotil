@@ -13,7 +13,7 @@ import (
 	"github.com/relloyd/todotil/internal/config"
 	"github.com/relloyd/todotil/internal/links"
 	"github.com/relloyd/todotil/internal/store"
-	"github.com/relloyd/todotil/internal/todo"
+	"github.com/relloyd/todotil/todo"
 )
 
 type tab int

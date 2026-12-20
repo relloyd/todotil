@@ -4,7 +4,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/relloyd/todotil/internal/config"
-	"github.com/relloyd/todotil/internal/todo"
+	"github.com/relloyd/todotil/todo"
 )
 
 func (m *Model) keyMatches(a config.Action, msg tea.KeyPressMsg) bool {

@@ -11,7 +11,7 @@ import (
 
 	"github.com/relloyd/todotil/internal/config"
 	"github.com/relloyd/todotil/internal/links"
-	"github.com/relloyd/todotil/internal/todo"
+	"github.com/relloyd/todotil/todo"
 )
 
 // seg is a run of text with one style, optionally hyperlinked.

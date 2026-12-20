@@ -3,7 +3,7 @@ package cli
 import (
 	"time"
 
-	"github.com/relloyd/todotil/internal/todo"
+	"github.com/relloyd/todotil/todo"
 )
 
 // refJSON identifies an item briefly.

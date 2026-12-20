@@ -41,7 +41,7 @@ pair of fields and more rules to keep by hand.
 The review fixes put the rule in one place without changing the stored
 format:
 
-- **Writes** go through three methods in `internal/todo/item.go`:
+- **Writes** go through three methods in `todo/item.go`:
   `markDone`, `markRejected` and `clearOutcome`. Each sets one pair and
   clears the other, and ends any active claim with the right `ClaimEnd`.
   `setDone`, `setRejected` and `syncBody` all use them.

@@ -13,7 +13,7 @@ import (
 
 	"github.com/relloyd/todotil/internal/fuzzy"
 	"github.com/relloyd/todotil/internal/links"
-	"github.com/relloyd/todotil/internal/todo"
+	"github.com/relloyd/todotil/todo"
 )
 
 // filterState is a fuzzy filter over a list. The query is typed at a prompt

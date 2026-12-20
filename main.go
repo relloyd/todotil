@@ -34,7 +34,8 @@ func run() int {
 		return 1
 	}
 	home := flag.String("home", defHome, "app home directory (config, data and backups)")
-	contextName := flag.String("context", "", "context to use (default $"+config.ContextEnv+", then the default context)")
+	contextName := flag.String("context", "", "context to use; without it, commands use $"+config.ContextEnv+
+		" then the default context, and the app reopens the context it showed last")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
 		cli.Run(cli.Env{Stdout: os.Stderr}, []string{"help"})
@@ -94,15 +95,23 @@ func prepare(paths config.Paths) error {
 	return nil
 }
 
-// runTUI opens the requested context (--context), or the one the TUI showed
-// last, or $TODOTIL_CONTEXT (env), or the default.
-func runTUI(home config.Paths, requested, env string) error {
-	contexts, err := config.LoadContexts(home)
-	if err != nil {
-		// Like the other config files, a broken contexts.toml doesn't stop
-		// the app: it opens the home's own board, ui.New shows the warning,
-		// and UpdateContexts refuses to save over the file.
-		contexts = config.DefaultContexts()
+// tuiContext picks the context the TUI opens: the requested one
+// (--context), or the one it showed last, or $TODOTIL_CONTEXT (env), or
+// the default.
+//
+// Like the other config files, a contexts.toml that fails to parse doesn't
+// stop the app: it opens the home's own board, ui.New shows the parse
+// error, and UpdateContexts refuses to save over the file. last-context and
+// $TODOTIL_CONTEXT are ignored then, since they may name contexts only the
+// file knows. An explicit --context fails, naming the parse error rather
+// than calling the context unknown.
+func tuiContext(home config.Paths, requested, env string) (config.Context, error) {
+	contexts, loadErr := config.LoadContexts(home)
+	if loadErr != nil {
+		if requested != "" {
+			return config.Context{}, fmt.Errorf("can't open context %q: %w", requested, loadErr)
+		}
+		return config.DefaultContexts().Resolve("")
 	}
 	if requested == "" {
 		if last := config.ReadLastContext(home); last != "" {
@@ -111,8 +120,12 @@ func runTUI(home config.Paths, requested, env string) error {
 			}
 		}
 	}
-	requested = cmp.Or(requested, env)
-	current, err := contexts.Resolve(requested)
+	return contexts.Resolve(cmp.Or(requested, env))
+}
+
+// runTUI opens the context tuiContext picks.
+func runTUI(home config.Paths, requested, env string) error {
+	current, err := tuiContext(home, requested, env)
 	if err != nil {
 		return err
 	}

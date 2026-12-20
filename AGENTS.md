@@ -210,10 +210,14 @@ keep their data where it was and nothing is moved. Rules:
   refuses appends until a restart repairs the file. It holds an exclusive
   lock on its directory: one server per data directory.
 - `TokenFile` keeps SHA-256 hashes only, refuses a file group or others can
-  read (except on Windows, where Go reports 0666 for any writable file), and re-reads it when it changes, so `serve token` commands take
-  effect without a restart. "Changed" includes being a different file
-  (`rm` then `new` can keep its size and mtime) and an mtime within the
-  last 2s, since a second write in one coarse mtime tick wouldn't move it.
+  read (except on Windows, where Go reports 0666 for any writable file),
+  and re-reads it when it changes, so `serve token` commands take effect
+  without a restart. "Changed" includes being a different file (`rm` then
+  `new` can keep its size and mtime) and an mtime within the last 2s, since
+  a second write in one coarse mtime tick wouldn't move it.
+- A long poll whose `after` is beyond the head answers at once, so a client
+  holding history the server lost (a restore from backup) finds out
+  straight away.
 
 **Remote contexts** (`internal/remotelog`). A context with `remote` and
 `remote_id` in `contexts.toml` is held by a server; its dir holds only

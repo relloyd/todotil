@@ -4,6 +4,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,8 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/relloyd/todotil/internal/boards"
 	"github.com/relloyd/todotil/internal/config"
-	"github.com/relloyd/todotil/internal/store"
+	"github.com/relloyd/todotil/internal/remotelog"
 	"github.com/relloyd/todotil/todo"
 )
 
@@ -29,6 +31,8 @@ const (
 	ExitOpenChildren = 5
 	ExitClaimEnded   = 6
 	ExitNotClaimable = 7
+	ExitSignIn       = 8
+	ExitOffline      = 9
 )
 
 // AgentEnv is the environment variable read when --as is not given.
@@ -48,6 +52,8 @@ type Env struct {
 	Getenv  func(string) string
 	// Now overrides the clock in tests.
 	Now func() time.Time
+	// Ctx stops long-running commands (serve); nil means on SIGINT or SIGTERM.
+	Ctx context.Context
 }
 
 type command struct {
@@ -67,9 +73,16 @@ func init() {
 		{"release", "release <claim-id> [--reason TEXT] [--json]", runRelease},
 		{"note", "note <claim-id> TEXT [--json]", runNote},
 		{"add", "add TEXT --as NAME [--parent ITEM-ID | --under CLAIM-ID] [--list L] [--json]", runAdd},
-		{"context", "context [list | new NAME | rename OLD NEW | default NAME | rm NAME] [--json]", runContext},
+		{"context", "context [list | new NAME | rename OLD NEW | default NAME | rm NAME] [--json]\n" +
+			"  todotil context list --remote SERVER   (the contexts a server holds)\n" +
+			"  todotil context new NAME --remote SERVER [--id ID]   (create one there, or add an existing one)", runContext},
 		{"export", "export > FILE.jsonl   (every item and cached link title, one event per line)", runExport},
 		{"import", "import FILE.jsonl|-  (into an empty context) [--json]", runImport},
+		{"login", "login SERVER [--token-stdin] [--name DEVICE]   (sign in to a sync server)", runLogin},
+		{"logout", "logout [SERVER]   (revoke this machine's token and forget it)", runLogout},
+		{"status", "status [--json]   (the context in use, and each server's sign-in)", runStatus},
+		{"serve", "serve [--listen ADDR] [--dir DIR] [--tokens FILE] [--api URL]   (reference server; see docs/design/remote-protocol.md)\n" +
+			"  todotil serve token [list | new NAME [--read-only] | rm NAME]", runServe},
 		{"help", "help [agents]", runHelp},
 	}
 }
@@ -168,21 +181,28 @@ func (c *ctx) contextPaths() (config.Context, config.Paths, error) {
 	return cx, c.env.Paths.For(cx), nil
 }
 
-// open loads the shared data and returns a service acting as actor.
+// open loads the context's data and returns a service acting as actor. A
+// remote context whose server can't be reached opens from its mirror, with
+// a warning; writes then fail with ExitOffline.
 func (c *ctx) open(actor string) error {
-	_, paths, err := c.contextPaths()
+	cx, _, err := c.contextPaths()
 	if err != nil {
 		return err
 	}
-	log, loaded, err := store.Open(paths.Data())
+	opened, err := boards.Open(c.bg(), c.env.Paths, cx, boards.Options{Getenv: c.env.Getenv})
 	if err != nil {
 		return err
+	}
+	if r := opened.Remote; r != nil {
+		if st := r.Status(); !st.Online {
+			fmt.Fprintf(c.env.Stderr, "todotil: warning: %v; showing the copy from the last sync\n", st.Err)
+		}
 	}
 	b := todo.NewBoard()
-	for _, e := range loaded.Events {
+	for _, e := range opened.Events {
 		b.Replay(e)
 	}
-	c.svc = todo.NewService(b, log, 0)
+	c.svc = todo.NewService(b, opened.Log, 0)
 	c.svc.Actor = actor
 	if c.env.Now != nil {
 		c.svc.Now = c.env.Now
@@ -320,6 +340,10 @@ func classify(err error) (int, string, any) {
 		}
 	case errors.Is(err, todo.ErrNotClaimable), errors.Is(err, todo.ErrJournalDone):
 		return ExitNotClaimable, "not_claimable", nil
+	case errors.Is(err, remotelog.ErrSignIn):
+		return ExitSignIn, "sign_in", nil
+	case errors.Is(err, remotelog.ErrOffline):
+		return ExitOffline, "offline", nil
 	}
 	return ExitError, "error", nil
 }
@@ -349,4 +373,13 @@ func (c *ctx) report(err error) int {
 		fmt.Fprintln(c.env.Stderr, "Run `todotil help` for usage.")
 	}
 	return code
+}
+
+// bg is the context for network calls: Env.Ctx, or one that never ends
+// (each call has its own timeout).
+func (c *ctx) bg() context.Context {
+	if c.env.Ctx != nil {
+		return c.env.Ctx
+	}
+	return context.Background()
 }

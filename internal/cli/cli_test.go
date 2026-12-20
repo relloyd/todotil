@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -33,6 +34,8 @@ type fixture struct {
 	t     *testing.T
 	paths config.Paths
 	env   map[string]string
+	// stdin, if set, replaces the default stdin text.
+	stdin string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -44,7 +47,7 @@ func (f *fixture) run(args ...string) result {
 	var out, errOut bytes.Buffer
 	code := Run(Env{
 		Paths:  f.paths,
-		Stdin:  strings.NewReader("from stdin\n\n- [ ] step"),
+		Stdin:  strings.NewReader(cmp.Or(f.stdin, "from stdin\n\n- [ ] step")),
 		Stdout: &out,
 		Stderr: &errOut,
 		Getenv: func(k string) string { return f.env[k] },

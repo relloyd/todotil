@@ -245,6 +245,9 @@ is opaque to the server.
 - `wait` (seconds, up to `limits.wait_seconds`) makes this a **long poll**.
   With nothing after `N`, the server holds the request until a transaction
   arrives or the time is up. It then answers `{"head": N, "txs": [], "more": false}`.
+- If `N` is beyond the head, the server answers at once with its `head`.
+  A client then knows it holds history the server doesn't (a server
+  restored from a backup), drops its copy and reads again from the start.
 - 410 `compacted` with `{"snapshot_seq": S}` if the server no longer holds
   history after `N`. Servers should keep full history; this exists so they
   can decide not to.
@@ -339,6 +342,9 @@ make offline writes impossible.
   and one event per line. Only an **empty** context (head 0) accepts it,
   otherwise 409 `conflict`. The whole body becomes transaction 1. The limit
   is `limits.import_bytes`. Pass the write's key in `Idempotency-Key`.
+  `meta` lines aren't stored, but their `v` counts: the context's `format`
+  becomes the higher of the newest `v` and the client's `Todotil-Format`.
+  An error names the body's line, counting from 1.
   Migration uses this: one `put` per item, plus link titles.
 - `GET /contexts/{id}/export` returns `application/x-ndjson`, one
   transaction per line, the whole history in order. It's for backups and for
@@ -410,13 +416,18 @@ preconditions and keys are in version 1.
 
 ## Reference server
 
-`todotil serve --dir DIR --tokens FILE` implements this protocol for one
-user:
+`todotil serve [--listen ADDR] [--dir DIR] [--tokens FILE]` implements this
+protocol for one user:
 
-- one JSONL file per context, holding one transaction per line, plus an
-  in-memory index of item versions and keys, rebuilt at start;
+- one directory per context, holding `context.json` and `tx.jsonl` (one
+  transaction per line, fsynced before the answer), plus an in-memory index
+  of item versions and keys, rebuilt at start. A torn last line, from a
+  crash mid-write, was never acknowledged and is cut off at start. One
+  server per data directory, enforced by a lock;
 - tokens listed in a file as SHA-256 hashes, with a name each
-  (`todotil serve token new --name laptop` prints a token once);
+  (`todotil serve token new laptop` prints a token once, alone on stdout).
+  The server re-reads the file when it changes, so adding or removing a
+  token needs no restart;
 - no device flow (it has no web pages): devices sign in with
   `todotil login URL --token-stdin`;
 - no snapshot cache: snapshots are computed on request.
@@ -424,9 +435,16 @@ user:
 It is the conformance kit's target in CI and a self-hosting option. A server
 with web pages adds the device flow.
 
+The HTTP handler is the Go package `remote/server`, over a small `Store`
+interface (contexts, a paged read, and an append that decides under the
+store's lock) and an `Auth` interface. Another Go server can reuse it with
+its own storage and sign-in, and so run the same validation, preconditions
+and format rules.
+
 ## Conformance (`remote/remotetest`)
 
-`remotetest.Run(t, baseURL, token)` checks a server against this document:
+`remotetest.Run(t, remotetest.Target{URL, Token, ReadOnlyToken, SignOutToken})`
+checks a server against this document:
 
 - Discovery and the headers it requires.
 - Append and read order: no gaps, and `seq` matches each event's `tx`.
@@ -438,18 +456,23 @@ with web pages adds the device flow.
 - Long poll: wakes within one second of a write from another client, and
   returns empty at `wait`.
 - Snapshots, in both JSON and NDJSON, equal the replayed log, `LastActor` included.
+- Opaque items: unknown fields in an event or its item come back unchanged
+  in reads and snapshots.
 - Format rules: 426 below the context's format, `server_too_old` above
   `formats.max`, and the context's format rising with the first newer write.
 - Import only into an empty context. Export round-trips.
-- **Concurrency:** twenty clients run `claim next` against five items through
-  real `todo.Service`s, and no item is claimed twice (the remote twin of
-  `TestConcurrentClaimNext`).
+- **Concurrency:** twenty clients race for five items, each writing only on
+  the version it saw, and every item is won exactly once. The client's own
+  tests repeat this through real `todo.Service`s running `claim next` (the
+  remote twin of `TestConcurrentClaimNext`).
 - Auth: no token, a revoked token, and a read-only token writing.
 
 ## Security
 
 - Tokens only over TLS. Servers compare token hashes in constant time and
-  rate-limit failed attempts and device-code polling.
+  rate-limit failed attempts and device-code polling. `remote/server` allows
+  each client 20 failed attempts, then one every 3 seconds, and answers 429
+  before checking the token.
 - Clients strip C0 and C1 control characters (other than newline and tab) and
   escape sequences from every string before drawing it in a terminal. Remote
   data can come from other devices and web clients.

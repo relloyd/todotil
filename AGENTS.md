@@ -73,6 +73,13 @@ Bubble Tea v2 notes that caught us out or are easy to forget:
 main.go                   global flags, legacy-lock check, dispatch to a CLI command or the TUI
 todo                      domain (public, for servers): Item, Board (state + view queries), Service (operations, undo),
                           claims.go (agent claims/notes), checkbox sync
+remote                    remote protocol (public): wire types, Event (item JSON kept opaque), HTTP client
+remote/server             the protocol's HTTP handler over Store and Auth interfaces (public, for other servers)
+remote/remotetest         conformance kit: remotetest.Run(t, Target) checks any server against the spec
+internal/serve            `todotil serve`: FileStore (a JSONL file per context), TokenFile (hashed tokens), Run
+internal/remotelog        todo.Log over a server: a shared local mirror (a store.Log), optimistic writes, background long poll
+internal/creds            server sign-ins: credentials.toml plus the OS keychain (zalando/go-keyring)
+internal/boards           opens a context's log, local or remote, for both the CLI and the TUI
 internal/store            JSONL event log shared between processes (split files, per-write lock), backups/prune
 internal/cli              agent/script subcommands, JSON output, exit codes, `help agents` guide
 internal/config           config.toml, keys.toml (Actions + KeyMap), theme.toml (palettes),
@@ -86,13 +93,18 @@ internal/ui               Bubble Tea model: model.go (dispatch), render.go, edit
 
 Keep the dependency direction: `ui, cli → todo, store, config, links`.
 `store → todo` for the `Event` type only. `todo` imports nothing from this
-repo.
+repo. `remote → todo`, `remote/server → remote`, `internal/serve →
+remote/server`, and `cli → serve`. `remotelog → store, remote`;
+`boards → remotelog, creds, store`; `cli, ui → boards`. Nothing under
+`remote` imports `internal/`.
 
-`todo` is the one public package, so that a server for the remote protocol
-([docs/design/remote-protocol.md](docs/design/remote-protocol.md)) can run
-the same rules as the TUI. It makes **no compatibility promise** before 1.0:
-change it freely, but keep it free of storage, UI and CLI concerns. Everything
-else stays under `internal/`.
+`todo`, `remote`, `remote/server` and `remote/remotetest` are public, so
+that another server for the remote protocol
+([docs/design/remote-protocol.md](docs/design/remote-protocol.md)) can reuse
+the handler, run the same rules as the TUI and prove itself with the kit.
+They make **no compatibility promise** before 1.0: change them freely, but
+keep `todo` free of storage, UI and CLI concerns. Everything else stays
+under `internal/`.
 
 ## Architecture and invariants
 
@@ -127,9 +139,10 @@ write wins. Rules:
   item still is the `After` pointer that action produced. Otherwise it returns
   `UndoConflictError` and the entry is dropped. Agent operations are never
   recorded (`record=false`). Navigation (jumps) and link titles aren't undoable.
-- Bump `store.FormatVersion` whenever items gain fields an older binary would
-  drop when it rewrites a snapshot. It is 3 now: rejection fields were added
-  after v2 added claims, notes and `created_by`/`completed_by`.
+- Bump `todo.FormatVersion` (which `store.FormatVersion` follows) whenever
+  items gain fields an older binary would drop when it rewrites a snapshot.
+  It is 3 now: rejection fields were added after v2 added claims, notes and
+  `created_by`/`completed_by`.
   - Older binaries refuse newer files, and that behaviour is deliberate.
   - The first append after an upgrade starts a new file with the new header,
     because appending newer events under an older header would let old binaries
@@ -175,6 +188,88 @@ keep their data where it was and nothing is moved. Rules:
   and `Sync`s on switching back. Link-title fetches carry the service that
   asked, so a late answer lands in the right board. Daily backups cover every
   context with a data directory, opened or not.
+
+**Remote protocol server** (`remote/server`, served by `todotil serve`).
+- The spec is the contract. Change `docs/design/remote-protocol.md` and the
+  kit (`remote/remotetest`) along with any behaviour change, and keep
+  `internal/serve`'s `TestConformance` passing.
+- Servers read only an event's envelope (`op`, the item's ID, `url`,
+  `title`, `by`). `remote.Event` keeps the rest as raw JSON. Never decode
+  items into `todo.Item` on the server side, because item fields from a
+  newer client would be dropped. `OpaqueItems` in the kit checks this.
+- `Store.Append` calls `decide` under the store's write lock, with the
+  context's current versions and keys. Every check that must be atomic with
+  the write (idempotency key, format, `base` versions) lives in `decide`, so
+  a store only has to serialise appends per context.
+- The idempotency key is checked before `base`, so a resend whose answer was
+  lost gets `200 duplicate` even when its base is now stale.
+- `FileStore` fsyncs each transaction before answering and cuts a torn last
+  line at start (it was never acknowledged). A raised format is saved to
+  `context.json` *before* the line, so a crash can't leave newer data under
+  an older format. If a failed append can't be cut back off, the context
+  refuses appends until a restart repairs the file. It holds an exclusive
+  lock on its directory: one server per data directory.
+- `TokenFile` keeps SHA-256 hashes only, refuses a file group or others can
+  read (except on Windows, where Go reports 0666 for any writable file),
+  and re-reads it when it changes, so `serve token` commands take effect
+  without a restart. "Changed" includes being a different file (`rm` then
+  `new` can keep its size and mtime) and an mtime within the last 2s, since
+  a second write in one coarse mtime tick wouldn't move it.
+- A long poll whose `after` is beyond the head answers at once, so a client
+  holding history the server lost (a restore from backup) finds out
+  straight away.
+
+**Remote contexts** (`internal/remotelog`). A context with `remote` and
+`remote_id` in `contexts.toml` is held by a server; its dir holds only
+`mirror/`.
+- The mirror is a `store.Log` holding **confirmed** transactions only, in
+  seq order, each event's `tx` being the server's seq. Every process on the
+  machine shares it under its flock. `addLocked` appends only the contiguous
+  run after the head it sees, so the mirror never has gaps or duplicates.
+- `mirror/origin.json` names the server and context the mirror holds. A
+  mirror without it, or with another context's (a name removed and added
+  again), is removed and started again, and so is one whose head is ahead
+  of the server's (a server restored from backup). It's only a cache.
+  `config.Contexts.Add` gives a new context a directory no listed context
+  uses, since a renamed context keeps its old one.
+- `Update` sends `after` = head and `base` = each touched item's version as
+  this process saw it. On 409 it feeds the missed transactions to `fn`
+  again; the Service's pointer check then returns `errRetry` and the
+  operation recomputes, exactly as with the local file lock. So no change
+  to `todo` was needed, and `claim next` keeps its guarantee across
+  machines.
+- A process's own writes are remembered by seq (`own`) and never handed back
+  to its Service as foreign, which would replace pointers and break undo.
+- `Poll` never waits on the network: it drains what `Run` fetched and
+  `TryLock`s for the mirror. `Run` (TUI only) long-polls in the background.
+  CLI calls catch up once at open, with a 5s timeout.
+- Offline (transport errors, 502/503/504) opens read-only from the mirror:
+  `Status` says so, writes return `*OfflineError` (exit 9), and the TUI shows
+  a badge. A 401 is `*SignInError` (exit 8); only a missing sign-in is,
+  not a credentials.toml that can't be read. Right after a failure, writes
+  fail fast rather than each waiting out the timeout.
+- The TUI opens with `Lenient`, so a refused or missing sign-in, or a
+  context the server refuses (404 when archived), also opens read-only from
+  the mirror rather than stopping the app. Only a newer format still fails.
+  The badge says "offline" or "signed out" (writes refused) or "sync error"
+  (writes still tried).
+- Writes are optimistic about conflicts but **synchronous**: in the TUI,
+  `Update` runs inside Bubble Tea's update loop and holds it for the round
+  trip (up to the 5s timeout, twice with the resend, plus a read to catch
+  the mirror up). Moving remote writes into a `tea.Cmd` is a known gap.
+- `Run` gives each long poll a deadline (the 25s wait plus the timeout), so
+  a connection that died without a reset can't stall it. After a refused
+  sign-in or a mirror ahead of the server it waits a minute before asking
+  again: neither fixes itself (the token is read at open), and each refused
+  try counts against the server's limit on failed sign-ins, which clients
+  behind one proxy share.
+- While the mirror is ahead of the server, `Update` refuses to write: the
+  board holds transactions the server lost, and writing on top of them
+  could bring them back. Reopening the context starts the mirror again.
+- `Status.Head` is passed to `setStatus` by a caller holding `mu`, because
+  `setStatus` holds only `pmu`.
+- A write whose answer was lost is resent once with the same key; the
+  server answers with the original seq.
 
 **IDs.**
 - New item IDs are 16 random hex characters.
@@ -317,6 +412,17 @@ Anything older than `backup_keep_days` (10) is pruned.
   - `cli` tests run `Run()` in goroutines. Each call opens its own `Log`, so
     they contend for the flock like separate processes
     (`TestConcurrentClaimNext`).
+- Remote protocol: `internal/serve` runs the whole conformance kit against
+  `server.New` over a `FileStore` in `httptest`, plus restart, torn-write and
+  token-file tests. Use `todo`-free JSON in kit tests where a server must not
+  interpret something (see `opaqueItems`).
+- Remote client: `internal/remotelog` tests run real `todo.Service`s on
+  separate mirrors (machines) and shared ones (processes) against the
+  reference server in `httptest`, including a cross-machine
+  `TestConcurrentClaimNext`. `internal/cli/remote_test.go` drives login,
+  remote contexts, import and exit codes 8 and 9 through `Run`, with
+  `TODOTIL_KEYCHAIN=off`. Tests that touch the keychain use
+  `keyring.MockInit()`.
 - End-to-end: start the TUI in tmux on a scratch home, run `bin/todotil --home
   … claim/done …` in the shell, then `capture-pane`. That's how the live-reload,
   unassign and already-done paths were verified.

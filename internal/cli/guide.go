@@ -58,6 +58,8 @@ whatever the TUI is showing. ` + "`todotil context --json`" + ` lists them.
 | 5 | The item still has open children (listed in ` + "`error.details.children`" + `) | Finish or claim the children, or pass ` + "`--cascade`" + ` if they're genuinely done. |
 | 6 | Your claim ended: released, rejected, stolen, unassigned by the user, or the item became a journal note | Stop work on it and tell the user. Don't re-claim without checking. |
 | 7 | The item can't be claimed (journal note, already done, or rejected) | Pick another item. |
+| 8 | The context's server needs a sign-in | Stop and ask the user to run ` + "`todotil login SERVER`" + `. Never try to sign in yourself. |
+| 9 | The context's server can't be reached: reads show the last sync, writes fail | Wait a minute and retry. Tell the user if it persists. |
 | 1 | Unexpected error | Report it. |
 
 With ` + "`--json`" + `, failures also print ` + "`{\"error\": {\"code\", \"exit\", \"message\", \"details\"}}`" + ` to stdout.

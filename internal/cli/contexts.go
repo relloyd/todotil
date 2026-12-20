@@ -2,6 +2,9 @@ package cli
 
 import (
 	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,9 +14,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/relloyd/todotil/internal/boards"
 	"github.com/relloyd/todotil/internal/config"
+	"github.com/relloyd/todotil/internal/creds"
+	"github.com/relloyd/todotil/internal/remotelog"
 	"github.com/relloyd/todotil/internal/store"
+	"github.com/relloyd/todotil/remote"
 	"github.com/relloyd/todotil/todo"
 )
 
@@ -22,10 +30,15 @@ type contextJSON struct {
 	Dir     string `json:"dir"`
 	Path    string `json:"path"`
 	Default bool   `json:"default"`
+	// Server and RemoteID are set for a context a server holds.
+	Server   string `json:"server,omitempty"`
+	RemoteID string `json:"remote_id,omitempty"`
 }
 
 func runContext(c *ctx, args []string) error {
 	f := newFlags("context", false)
+	server := f.String("remote", "", "a server you signed in to with `todotil login`")
+	id := f.String("id", "", "with new --remote: add the server's existing context with this ID")
 	pos, err := f.parse(args)
 	if err != nil {
 		return err
@@ -42,13 +55,22 @@ func runContext(c *ctx, args []string) error {
 	home := c.env.Paths
 	switch pos[0] {
 	case "list", "ls":
-		if err := want(0, "list"); err != nil {
+		if err := want(0, "list [--remote SERVER]"); err != nil {
 			return err
+		}
+		if *server != "" {
+			return c.listRemoteContexts(*server)
 		}
 		return c.listContexts()
 	case "new", "add":
-		if err := want(1, "new NAME"); err != nil {
+		if err := want(1, "new NAME [--remote SERVER [--id ID]]"); err != nil {
 			return err
+		}
+		if *server != "" {
+			return c.addRemoteContext(pos[1], *server, *id)
+		}
+		if *id != "" {
+			return usagef("context new: --id needs --remote")
 		}
 		var added config.Context
 		if _, err := config.UpdateContexts(home, func(cs *config.Contexts) error {
@@ -120,9 +142,11 @@ func (c *ctx) listContexts() error {
 	}
 	out.Default, out.Current = cs.Default, cur.Name
 	for _, cx := range cs.List {
-		out.Contexts = append(out.Contexts, contextJSON{
-			Name: cx.Name, Dir: cx.Dir, Path: c.env.Paths.For(cx).Root, Default: cx.Name == cs.Default,
-		})
+		j := contextJSON{Name: cx.Name, Dir: cx.Dir, Path: c.env.Paths.For(cx).Root, Default: cx.Name == cs.Default}
+		if cx.IsRemote() {
+			j.Server, j.RemoteID = creds.Server{API: cx.Remote}.Host(), cx.RemoteID
+		}
+		out.Contexts = append(out.Contexts, j)
 	}
 	return c.print(out, func(w io.Writer) {
 		width := 0
@@ -137,7 +161,11 @@ func (c *ctx) listContexts() error {
 			if cx.Default {
 				note = "  (default)"
 			}
-			fmt.Fprintf(w, "%s %-*s  %s%s\n", mark, width, cx.Name, cx.Path, note)
+			where := cx.Path
+			if cx.Server != "" {
+				where = cx.Server + " (" + cx.RemoteID + ")"
+			}
+			fmt.Fprintf(w, "%s %-*s  %s%s\n", mark, width, cx.Name, where, note)
 		}
 	})
 }
@@ -209,6 +237,9 @@ func runImport(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
+	if cx.IsRemote() {
+		return c.importRemote(cx, events)
+	}
 	log, loaded, err := store.Open(paths.Data())
 	if err != nil {
 		return err
@@ -241,6 +272,40 @@ func runImport(c *ctx, args []string) error {
 	n, links := got.Len(), len(got.Links())
 	return c.done(map[string]any{"context": cx.Name, "items": n, "links": links},
 		fmt.Sprintf("Imported %d items and %d link titles into %s.", n, links, cx.Name))
+}
+
+// importRemote loads events into an empty remote context, as the server's
+// one import transaction.
+func (c *ctx) importRemote(cx config.Context, events []todo.Event) error {
+	cl, err := boards.Client(c.env.Paths, cx.Remote, c.env.Getenv)
+	if err != nil {
+		return err
+	}
+	server := creds.Server{API: cx.Remote}.Host()
+	ctx, cancel := context.WithTimeout(c.bg(), 2*time.Minute)
+	defer cancel()
+	res, err := cl.Import(ctx, cx.RemoteID, newKey(), events)
+	if remote.IsCode(err, remote.CodeConflict) {
+		return fmt.Errorf("context %s already has items on %s: import only into an empty context (see `todotil context new`)", cx.Name, server)
+	}
+	if err != nil {
+		return remotelog.Classify(server, err)
+	}
+	links := 0
+	for _, e := range events {
+		if e.Op == todo.OpLink {
+			links++
+		}
+	}
+	return c.done(map[string]any{"context": cx.Name, "items": res.Items, "links": links, "seq": res.Seq},
+		fmt.Sprintf("Imported %d items and %d link titles into %s on %s.", res.Items, links, cx.Name, server))
+}
+
+// newKey is an idempotency key.
+func newKey() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 // readEvents parses an export (or a data file) and checks every line.

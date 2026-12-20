@@ -27,7 +27,15 @@ type Context struct {
 	// Accent optionally colours the context's name in the TUI header, as a
 	// hex colour ("#3fb950") or an ANSI number ("2").
 	Accent string `toml:"accent,omitempty"`
+	// Remote is the API URL of the server that holds the context, and
+	// RemoteID the server's ID for it. Both are empty for a local context.
+	// A remote context keeps only a mirror of the server in its dir.
+	Remote   string `toml:"remote,omitempty"`
+	RemoteID string `toml:"remote_id,omitempty"`
 }
+
+// IsRemote reports whether a server holds the context.
+func (c Context) IsRemote() bool { return c.Remote != "" }
 
 // Contexts is the content of contexts.toml.
 type Contexts struct {
@@ -108,8 +116,38 @@ func (cs *Contexts) Add(name string) (Context, error) {
 	if _, err := cs.Find(name); err == nil {
 		return Context{}, fmt.Errorf("context %q already exists", name)
 	}
-	c := Context{Name: name, Dir: "contexts/" + name}
+	c := Context{Name: name, Dir: cs.freeDir("contexts/" + name)}
 	cs.List = append(cs.List, c)
+	return c, nil
+}
+
+// freeDir returns dir, or dir numbered, whichever no listed context uses.
+// A renamed context keeps its directory, so its old name can come back as
+// a new context, which needs a directory of its own.
+func (cs *Contexts) freeDir(dir string) string {
+	taken := map[string]bool{}
+	for _, c := range cs.List {
+		taken[filepath.Clean(filepath.FromSlash(c.Dir))] = true
+	}
+	for n, d := 2, dir; ; n++ {
+		if !taken[filepath.Clean(filepath.FromSlash(d))] {
+			return d
+		}
+		d = fmt.Sprintf("%s-%d", dir, n)
+	}
+}
+
+// AddRemote registers a context held by a server: api is its API URL and
+// id the server's ID for it. Its directory holds the local mirror, which
+// remotelog checks belongs to this context: the directory may hold the
+// mirror of a removed context of the same name.
+func (cs *Contexts) AddRemote(name, api, id string) (Context, error) {
+	c, err := cs.Add(name)
+	if err != nil {
+		return c, err
+	}
+	c.Remote, c.RemoteID = api, id
+	cs.List[len(cs.List)-1] = c
 	return c, nil
 }
 
@@ -181,6 +219,12 @@ func (cs Contexts) validate() error {
 		d := filepath.Clean(filepath.FromSlash(c.Dir))
 		if c.Dir == "" || filepath.IsAbs(d) || d == ".." || strings.HasPrefix(d, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("context %q: dir must be a path inside the app home, got %q", c.Name, c.Dir)
+		}
+		if (c.Remote == "") != (c.RemoteID == "") {
+			return fmt.Errorf("context %q: remote and remote_id go together", c.Name)
+		}
+		if c.Remote != "" && d == "." {
+			return fmt.Errorf("context %q: a remote context needs a dir of its own for its mirror", c.Name)
 		}
 		if dirs[d] {
 			return fmt.Errorf("context %q shares its dir %q with another context", c.Name, c.Dir)

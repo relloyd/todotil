@@ -60,6 +60,8 @@ todotil help agents          # instructions to paste into other repos' AGENTS.md
 | 5 | The parent still has open children. They're listed in the error details. Use `--cascade` to complete them too. |
 | 6 | The claim is no longer valid (released, rejected, stolen, unassigned by the user, or the item was demoted to a journal note) |
 | 7 | The item can't be claimed because it's a journal note, already done, or rejected |
+| 8 | The context is on a server that refused the sign-in, or this machine isn't signed in to it. A person must run `todotil login SERVER`. |
+| 9 | The context is on a server that can't be reached. Reads still work from the last sync (with a warning on stderr); every write fails. Retry later. |
 
 ## Rules
 

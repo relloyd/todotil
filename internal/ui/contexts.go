@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -67,14 +69,43 @@ func (m *Model) restoreBoard(b *boardState) {
 func (m *Model) home() config.Paths { return config.Paths{Home: m.Paths.Home} }
 
 // loadContexts refreshes the list of contexts. A broken contexts.toml keeps
-// the last good list and reports the problem.
+// the last good list and reports the problem. Contexts are matched to open
+// boards by directory, which never changes, so a rename made elsewhere (the
+// CLI) carries over to the board on screen and those in the background.
 func (m *Model) loadContexts() error {
 	cs, err := config.LoadContexts(m.home())
 	if err != nil {
 		return err
 	}
-	m.contexts = cs.List
+	m.contexts, m.defaultContext = cs.List, cs.Default
+	if c, ok := m.contextAt(m.Paths); ok && c.Name != m.Context {
+		renamed := m.Context != ""
+		m.Context = c.Name
+		if renamed {
+			// Best effort: a stale name there only falls back to the default.
+			_ = config.WriteLastContext(m.home(), c.Name)
+		}
+	}
+	boards := make(map[string]*boardState, len(m.boards))
+	for name, b := range m.boards {
+		if c, ok := m.contextAt(b.paths); ok {
+			name = c.Name
+		}
+		boards[name] = b
+	}
+	m.boards = boards
 	return nil
+}
+
+// contextAt returns the listed context whose files are at p.
+func (m *Model) contextAt(p config.Paths) (config.Context, bool) {
+	root := cmp.Or(p.Root, p.Home)
+	for _, c := range m.contexts {
+		if filepath.Clean(m.home().For(c).Root) == filepath.Clean(root) {
+			return c, true
+		}
+	}
+	return config.Context{}, false
 }
 
 func (m *Model) currentContext() (config.Context, bool) {
@@ -244,10 +275,7 @@ func (m *Model) pickerView() string {
 		return m.st.dialog.Render(strings.Join(rows, "\n"))
 	}
 	rows = append(rows, line(m.st.dialogTitle.Render("Contexts")), line(""))
-	def := ""
-	if cs, err := config.LoadContexts(m.home()); err == nil {
-		def = cs.Default
-	}
+	def := m.defaultContext
 	for i, c := range m.contexts {
 		mark := "  "
 		st := m.st.text

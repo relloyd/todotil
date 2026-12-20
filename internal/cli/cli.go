@@ -144,6 +144,11 @@ func extractContext(args []string) ([]string, string, error) {
 			name = a[strings.Index(a, "=")+1:]
 		default:
 			out = append(out, a)
+			continue
+		}
+		if name == "" {
+			// Likely an unset variable: refuse rather than use another board.
+			return nil, "", usagef("--context needs a context name")
 		}
 	}
 	return out, name, nil

@@ -66,6 +66,8 @@ func TestContextCommands(t *testing.T) {
 	assert.Equal(t, "unknown_context", e["code"])
 	assert.Contains(t, e["message"], "personal")
 	f.fails(ExitUsage, "list", "--context")
+	f.fails(ExitUsage, "list", "--context=")
+	f.fails(ExitUsage, "list", "--context", "")
 }
 
 func TestExportImportRoundTrip(t *testing.T) {

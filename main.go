@@ -44,6 +44,13 @@ func run() int {
 		fmt.Println("todotil", version)
 		return 0
 	}
+	contextSet := false
+	flag.Visit(func(f *flag.Flag) { contextSet = contextSet || f.Name == "context" })
+	if contextSet && *contextName == "" {
+		// Likely an unset variable: refuse rather than open another board.
+		fmt.Fprintln(os.Stderr, "todotil: --context needs a context name")
+		return cli.ExitUsage
+	}
 	paths := config.Paths{Home: *home}
 
 	if err := prepare(paths); err != nil {
@@ -65,7 +72,7 @@ func run() int {
 			Getenv:  os.Getenv,
 		}, args)
 	}
-	if err := runTUI(paths, cmp.Or(*contextName, strings.TrimSpace(os.Getenv(config.ContextEnv)))); err != nil {
+	if err := runTUI(paths, *contextName, strings.TrimSpace(os.Getenv(config.ContextEnv))); err != nil {
 		fmt.Fprintln(os.Stderr, "todotil:", err)
 		return 1
 	}
@@ -87,12 +94,15 @@ func prepare(paths config.Paths) error {
 	return nil
 }
 
-// runTUI opens the requested context, or the one the TUI showed last, or
-// the default.
-func runTUI(home config.Paths, requested string) error {
+// runTUI opens the requested context (--context), or the one the TUI showed
+// last, or $TODOTIL_CONTEXT (env), or the default.
+func runTUI(home config.Paths, requested, env string) error {
 	contexts, err := config.LoadContexts(home)
 	if err != nil {
-		return err
+		// Like the other config files, a broken contexts.toml doesn't stop
+		// the app: it opens the home's own board, ui.New shows the warning,
+		// and UpdateContexts refuses to save over the file.
+		contexts = config.DefaultContexts()
 	}
 	if requested == "" {
 		if last := config.ReadLastContext(home); last != "" {
@@ -101,6 +111,7 @@ func runTUI(home config.Paths, requested string) error {
 			}
 		}
 	}
+	requested = cmp.Or(requested, env)
 	current, err := contexts.Resolve(requested)
 	if err != nil {
 		return err

@@ -21,6 +21,13 @@ type linkTitleMsg struct {
 	svc *todo.Service
 }
 
+// linkKey identifies a title fetch: the same URL may be wanted by several
+// contexts' boards, and each answer lands only in the board that asked.
+type linkKey struct {
+	svc *todo.Service
+	url string
+}
+
 // fetchVisibleLinks starts title fetches for links on screen that have no
 // cached title yet.
 func (m *Model) fetchVisibleLinks() tea.Cmd {
@@ -48,13 +55,13 @@ func (m *Model) fetchVisibleLinks() tea.Cmd {
 	for _, t := range texts {
 		for _, sp := range links.Find(t) {
 			u := sp.URL
-			if sp.Label != "" || m.linkInflight[u] || m.linkFailed[u] {
+			if sp.Label != "" || m.linkInflight[linkKey{m.Service, u}] || m.linkFailed[u] {
 				continue
 			}
 			if _, ok := m.board().LinkTitle(u); ok {
 				continue
 			}
-			m.linkInflight[u] = true
+			m.linkInflight[linkKey{m.Service, u}] = true
 			cmds = append(cmds, m.fetchTitle(u))
 		}
 	}
@@ -74,7 +81,7 @@ func (m *Model) fetchTitle(url string) tea.Cmd {
 }
 
 func (m *Model) handleLinkTitle(msg linkTitleMsg) tea.Cmd {
-	delete(m.linkInflight, msg.url)
+	delete(m.linkInflight, linkKey{msg.svc, msg.url})
 	if msg.err != nil {
 		// Keep showing the raw URL; don't retry this session.
 		m.linkFailed[msg.url] = true
@@ -119,6 +126,9 @@ type backupTarget struct {
 // backupTargets lists every context, so a context that only agents use
 // still gets its daily backup.
 func (m *Model) backupTargets() []backupTarget {
+	// Pick up contexts added since the list was loaded; on error the last
+	// good list stays.
+	_ = m.loadContexts()
 	logs := m.openLogs()
 	out := make([]backupTarget, 0, len(m.contexts))
 	for _, c := range m.contexts {

@@ -79,6 +79,33 @@ func TestSwitchContextCatchesUpWithAgents(t *testing.T) {
 	assert.Equal(t, []string{"agent work"}, h.viewTitles(tabNow), "no tick needed after switching")
 }
 
+// A rename made by the CLI follows the board on screen and in the background.
+func TestContextRenamedElsewhere(t *testing.T) {
+	h := newContextHarness(t)
+	_, err := config.UpdateContexts(h.m.home(), func(cs *config.Contexts) error { _, err := cs.Add("work"); return err })
+	require.NoError(t, err)
+	h.keys("C", "2")
+	h.add("work task")
+	h.keys("C", "1")
+	_, err = config.UpdateContexts(h.m.home(), func(cs *config.Contexts) error {
+		if err := cs.Rename("work", "job"); err != nil {
+			return err
+		}
+		return cs.Rename(config.DefaultContextName, "home")
+	})
+	require.NoError(t, err)
+
+	h.keys("C")
+	assert.Equal(t, "home", h.m.Context)
+	assert.Contains(t, h.screen(), "showing")
+	h.keys("2")
+	assert.Equal(t, "job", h.m.Context)
+	h.keys("u")
+	assert.Empty(t, h.viewTitles(tabNow), "the background board kept its undo history")
+	assert.NotContains(t, h.m.boards, "default")
+	assert.Contains(t, h.m.boards, "home")
+}
+
 func TestPickerRefusalsAndKeys(t *testing.T) {
 	h := newContextHarness(t)
 	h.keys("C")

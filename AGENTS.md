@@ -161,8 +161,9 @@ keep their data where it was and nothing is moved. Rules:
 - Renaming changes only the name, never the directory. `rm` only
   unregisters, and refuses the default context and the one in the home.
 - The CLI resolves `--context` (before or after the command), then
-  `$TODOTIL_CONTEXT`, then `default`. The TUI also tries `last-context`
-  first; the CLI never reads it, so agents don't follow what the TUI shows.
+  `$TODOTIL_CONTEXT`, then `default`. The TUI uses `--context`, then
+  `last-context`, then `$TODOTIL_CONTEXT`, then `default`; the CLI never reads
+  `last-context`, so agents don't follow what the TUI shows.
 - The TUI keeps each opened context's `Service` (undo stack included),
   cursors, filters and jumps in `Model.boards` while another is on screen,
   and `Sync`s on switching back. Link-title fetches carry the service that

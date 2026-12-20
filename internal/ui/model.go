@@ -129,10 +129,11 @@ type Model struct {
 
 	// contexts lists the boards the user can switch between, and boards
 	// keeps the ones opened this session that aren't on screen.
-	contexts []config.Context
-	boards   map[string]*boardState
-	settings settingsState
-	help     helpState
+	contexts       []config.Context
+	defaultContext string
+	boards         map[string]*boardState
+	settings       settingsState
+	help           helpState
 
 	jumps       []jumpPos
 	status      string
@@ -142,7 +143,7 @@ type Model struct {
 	confirm     *confirmState
 	selectMode  bool
 
-	linkInflight map[string]bool
+	linkInflight map[linkKey]bool
 	linkFailed   map[string]bool
 	linkSem      chan struct{}
 
@@ -163,7 +164,7 @@ func New(d Deps) *Model {
 		st:           newStyles(d.Palette),
 		width:        80,
 		height:       24,
-		linkInflight: map[string]bool{},
+		linkInflight: map[linkKey]bool{},
 		linkFailed:   map[string]bool{},
 		linkSem:      make(chan struct{}, 4),
 		lastClickRow: -1,
@@ -171,14 +172,11 @@ func New(d Deps) *Model {
 	}
 	if err := m.loadContexts(); err != nil {
 		m.Warnings = append(m.Warnings, err.Error())
-		m.contexts = config.DefaultContexts().List
+		def := config.DefaultContexts()
+		m.contexts, m.defaultContext = def.List, def.Default
 	}
 	if m.Context == "" {
-		if cs, err := config.LoadContexts(m.home()); err == nil {
-			m.Context = cs.Default
-		} else {
-			m.Context = config.DefaultContextName
-		}
+		m.Context = m.defaultContext
 	}
 	m.refresh()
 	if len(m.Warnings) > 0 {

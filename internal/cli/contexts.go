@@ -92,9 +92,14 @@ func runContext(c *ctx, args []string) error {
 			return err
 		}
 		root := home.For(removed).Root
+		back := fmt.Sprintf("`todotil context new %s` brings them back.", removed.Name)
+		if removed.Dir != "contexts/"+removed.Name {
+			// Renamed: a new context of that name would get another directory.
+			back = fmt.Sprintf("to bring them back, add a [[context]] with name = %q and dir = %q to %s.",
+				removed.Name, removed.Dir, home.Contexts())
+		}
 		return c.done(map[string]any{"removed": removed.Name, "path": root},
-			fmt.Sprintf("Removed context %s. Its files are still in %s; `todotil context new %s` brings them back.",
-				removed.Name, root, removed.Name))
+			fmt.Sprintf("Removed context %s. Its files are still in %s; %s", removed.Name, root, back))
 	}
 	return usagef("context: unknown subcommand %q (list, new, rename, default, rm)", pos[0])
 }

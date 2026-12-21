@@ -339,6 +339,39 @@ func TestIndentOutdent(t *testing.T) {
 	assert.ErrorIs(t, s.Outdent(b.ID), ErrCannotOutdent)
 }
 
+func TestOutdentStaysInItsView(t *testing.T) {
+	s, _ := newTestService()
+	g := add(t, s, "g", Now)
+	p := addChild(t, s, g, "p", Later)
+	x := addChild(t, s, p, "x", Now)
+	assert.Equal(t, []string{"g", "p › x"}, titles(s.Board().ViewRows(Now)), "x's parent is in Later")
+
+	// Its parent's parent is g, right above it here: outdenting must not put
+	// x under g, which would indent it. It leaves p instead.
+	require.NoError(t, s.Outdent(x.ID))
+	assert.Equal(t, []string{"g", "x"}, titles(s.Board().ViewRows(Now)))
+	assert.Empty(t, s.Board().Get(x.ID).Parent)
+	assert.ErrorIs(t, s.Outdent(x.ID), ErrCannotOutdent)
+
+	// A parent shown at the top (its own parent elsewhere): its child lands
+	// right after it among the rows of this view, not after its parent's
+	// next child.
+	addChild(t, s, p, "q", Later) // p's next child, after everything below
+	add(t, s, "m", Now)
+	s2 := addChild(t, s, p, "s", Now)
+	c := addChild(t, s, s2, "c", Now)
+	assert.Equal(t, []string{"g", "x", "m", "p › s", "  c"}, titles(s.Board().ViewRows(Now)))
+	require.NoError(t, s.Reorder(s2.ID, Top))
+	assert.Equal(t, []string{"p › s", "  c", "g", "x", "m"}, titles(s.Board().ViewRows(Now)))
+	require.NoError(t, s.Outdent(c.ID))
+	assert.Equal(t, []string{"p › s", "p › c", "g", "x", "m"}, titles(s.Board().ViewRows(Now)))
+
+	// Only items in a list outdent.
+	_, err := s.Complete(c.ID, false)
+	require.NoError(t, err)
+	assert.ErrorIs(t, s.Outdent(c.ID), ErrNotInView)
+}
+
 func TestUndoDepth(t *testing.T) {
 	s, _ := newTestService()
 	s.UndoDepth = 3

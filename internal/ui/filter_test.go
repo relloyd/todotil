@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -233,4 +234,15 @@ func TestHelpFilterMatchesKeys(t *testing.T) {
 	s := h.screen()
 	assert.Contains(t, s, "Copy the selected item's ID")
 	assert.Regexp(t, `1 of \d+`, s)
+}
+
+func TestHelpShowsTheVersion(t *testing.T) {
+	h := newHarness(t)
+	h.m.Version = "v1.2.3"
+	assert.NotContains(t, h.screen(), "v1.2.3", "not on the lists")
+	h.keys("?")
+	head, _, _ := strings.Cut(h.screen(), "\n")
+	assert.Contains(t, head, "todotil v1.2.3")
+	h.keys("esc")
+	assert.NotContains(t, h.screen(), "v1.2.3")
 }

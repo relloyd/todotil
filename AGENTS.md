@@ -461,6 +461,12 @@ else releases nothing. So a pull request title must be a conventional-commit
 subject, and its type is a release decision. To release without one, run the
 workflow by hand from the Actions tab and pick the bump.
 
+`todotil --version` and the help screen's top line show `main.version`.
+GoReleaser sets it to the tag, and `task build` and `task install` set it to
+`git describe`. A plain `go build` or `go install` leaves it as `dev`, and
+`appVersion` then shows the module version Go recorded in the build info
+instead: a tag for `go install …@vX`, or a pseudo-version naming the commit.
+
 GoReleaser (`.goreleaser.yaml`) uploads the archives to the GitHub release
 itself. Do not add an `actions/upload-artifact` step: release assets are free,
 and Actions artifact storage counts against the account's quota.

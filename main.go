@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -20,8 +21,22 @@ import (
 	"github.com/relloyd/todotil/internal/ui"
 )
 
-// version is set at release time with -ldflags "-X main.version=...".
+// version is set at release time with -ldflags "-X main.version=...", and
+// by `task build` and `task install` from git describe.
 var version = "dev"
+
+// appVersion is version, or for a plain go build or go install what the
+// build recorded: the module's version (go install …@v0.5.2), or a
+// pseudo-version naming the commit for a build in a checkout.
+func appVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return version
+}
 
 func main() {
 	os.Exit(run())
@@ -42,7 +57,7 @@ func run() int {
 	}
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("todotil", version)
+		fmt.Println("todotil", appVersion())
 		return 0
 	}
 	contextSet := false
@@ -169,6 +184,7 @@ func runTUI(home config.Paths, requested, env string) error {
 
 		SettingsInvalid: settingsErr != nil,
 		KeysInvalid:     keysErr != nil,
+		Version:         appVersion(),
 	})
 	_, err = tea.NewProgram(model).Run()
 	return err

@@ -205,6 +205,8 @@ func (m *Model) headerView() string {
 			dir = "oldest first"
 		}
 		right = m.st.muted.Render(fmt.Sprintf("by %s, %s ", m.Settings.History.Sort, dir))
+	case m.mode == modeHelp && m.Version != "":
+		right = m.st.muted.Render("todotil " + clean(m.Version) + " ")
 	default:
 		right = m.st.muted.Render(m.Keys.First(config.Help) + " help  " + m.Keys.First(config.OpenSettings) + " settings ")
 	}

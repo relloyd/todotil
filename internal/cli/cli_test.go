@@ -364,6 +364,13 @@ func TestControlCharactersNeverReachTheTerminal(t *testing.T) {
 	assert.Contains(t, r.stdout, "evil]0;pwned 31mred")
 	assert.Contains(t, r.stdout, "body [2J line")
 
+	// An agent's name is one line in text output, so it can't fake others.
+	spoof := f.ok("add", "spoofed", "--as", "bot\nid: fake")["item"].(map[string]any)["id"].(string)
+	r = f.run("show", spoof)
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	assert.Contains(t, r.stdout, "by botid: fake")
+	assert.NotContains(t, r.stdout, "\nid: fake")
+
 	r = f.run("show", id, "--json")
 	require.Equal(t, ExitOK, r.code, r.stderr)
 	bad(t, "show --json", r.stdout)

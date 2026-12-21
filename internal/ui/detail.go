@@ -65,7 +65,7 @@ func (m *Model) buildDetail() {
 	}
 	created := "created " + it.Created.Local().Format(dateLayout)
 	if it.CreatedBy != "" {
-		created += " by " + it.CreatedBy
+		created += " by " + clean(it.CreatedBy)
 	}
 	meta = append(meta, m.st.muted.Render(created))
 	if o, ok := it.Outcome(); ok {
@@ -159,6 +159,9 @@ func (m *Model) buildDetail() {
 // bodyLine lightly renders a Markdown line: checkboxes, bullets, headings
 // and links.
 func (m *Model) bodyLine(line string) string {
+	// Cleaned first: the indent the patterns capture (\s*) would otherwise
+	// carry a carriage return or form feed to the screen.
+	line = clean(line)
 	if mm := bodyCheckRe.FindStringSubmatch(line); mm != nil {
 		switch mm[2] {
 		case " ":

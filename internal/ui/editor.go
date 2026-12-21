@@ -306,7 +306,7 @@ func (m *Model) editConflict() bool {
 	if e.overwrite || (cur.Title == e.base.Title && cur.Body == e.base.Body) {
 		return false
 	}
-	who := m.board().LastActor(e.editID)
+	who := clean(m.board().LastActor(e.editID))
 	if who == "" {
 		who = "another todotil window"
 	}

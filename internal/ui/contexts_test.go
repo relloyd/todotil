@@ -194,4 +194,26 @@ func TestControlCharactersStayOffScreen(t *testing.T) {
 
 	h.m.fail(errors.New("refused by " + evil + "server"))
 	assert.Equal(t, "Refused by ]0;ownedserver", h.m.status)
+
+	// The detail view: who created it, and a body line's indent.
+	h.svc.Actor = "bot" + evil
+	_, err = h.svc.Add("by an agent\n\n\r\f- [ ] box", todo.Now, "", todo.Now)
+	require.NoError(t, err)
+	h.svc.Actor = ""
+	h.m.refresh()
+	for h.selectedTitle() != "by an agent" {
+		h.keys("down")
+	}
+	h.keys("enter")
+	raw = h.m.View().Content
+	assert.Contains(t, h.screen(), "by bot]0;owned")
+	assert.NotContains(t, raw, evil[:3], "created by")
+	assert.NotContains(t, raw, "\r", "a body line's indent")
+	assert.NotContains(t, raw, "\f")
+
+	// Startup warnings can quote a server's answer.
+	deps := h.m.Deps
+	deps.Warnings = []string{"sign-in refused: " + evil}
+	m := New(deps)
+	assert.Equal(t, "sign-in refused: ]0;owned", m.status)
 }

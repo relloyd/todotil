@@ -183,7 +183,8 @@ func New(d Deps) *Model {
 	}
 	m.refresh()
 	if len(m.Warnings) > 0 {
-		m.status, m.statusKind = strings.Join(m.Warnings, " · "), statusWarn
+		// A warning can quote a server's answer (a refused sign-in).
+		m.status, m.statusKind = clean(strings.Join(m.Warnings, " · ")), statusWarn
 	}
 	return m
 }

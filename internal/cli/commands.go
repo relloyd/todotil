@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/relloyd/todotil/internal/termtext"
 	"github.com/relloyd/todotil/todo"
 )
 
@@ -149,7 +150,7 @@ func (c *ctx) showText(w io.Writer, j itemJSON) {
 	}
 	fmt.Fprintf(w, "id: %s · %s · created %s", j.ID, state, j.Created.Local().Format("2 Jan 2006 15:04"))
 	if j.CreatedBy != "" {
-		fmt.Fprintf(w, " by %s", j.CreatedBy)
+		fmt.Fprintf(w, " by %s", termtext.Line(j.CreatedBy))
 	}
 	outcome := func(what string, at *time.Time, by string) {
 		if at == nil {
@@ -157,14 +158,14 @@ func (c *ctx) showText(w io.Writer, j itemJSON) {
 		}
 		fmt.Fprintf(w, " · %s %s", what, at.Local().Format("2 Jan 2006 15:04"))
 		if by != "" {
-			fmt.Fprintf(w, " by %s", by)
+			fmt.Fprintf(w, " by %s", termtext.Line(by))
 		}
 	}
 	outcome("completed", j.Completed, j.CompletedBy)
 	outcome("rejected", j.RejectedAt, j.RejectedBy)
 	fmt.Fprintln(w)
 	if j.Claim != nil {
-		fmt.Fprintf(w, "claimed by %s (%s) · claim %s\n", j.Claim.Assignee, age(c.now().Sub(j.Claim.At)), j.Claim.ID)
+		fmt.Fprintf(w, "claimed by %s (%s) · claim %s\n", termtext.Line(j.Claim.Assignee), age(c.now().Sub(j.Claim.At)), j.Claim.ID)
 	}
 	if j.Parent != nil {
 		fmt.Fprintf(w, "parent: %s  %s\n", c.shortID(j.Parent.ID), j.Parent.Title)
@@ -181,7 +182,7 @@ func (c *ctx) showText(w io.Writer, j itemJSON) {
 			}
 			line := fmt.Sprintf("  %s %s  %s (%s)", box, c.shortID(k.ID), k.Title, k.State)
 			if k.Claim != nil {
-				line += "  @" + k.Claim.Assignee
+				line += "  @" + termtext.Line(k.Claim.Assignee)
 			}
 			fmt.Fprintln(w, line)
 		}
@@ -189,7 +190,7 @@ func (c *ctx) showText(w io.Writer, j itemJSON) {
 	if len(j.Notes) > 0 {
 		fmt.Fprintln(w, "\nnotes:")
 		for _, n := range j.Notes {
-			fmt.Fprintf(w, "  %s %s: %s\n", n.At.Local().Format("2 Jan 15:04"), n.By, n.Text)
+			fmt.Fprintf(w, "  %s %s: %s\n", n.At.Local().Format("2 Jan 15:04"), termtext.Line(n.By), n.Text)
 		}
 	}
 }

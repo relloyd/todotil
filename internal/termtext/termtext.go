@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -46,8 +47,11 @@ func Block(s string) string {
 }
 
 // Writer filters everything written to it through Block. A rune split
-// across two writes is held back until the rest arrives.
+// across two writes is held back until the rest arrives; one still
+// unfinished when the stream ends is dropped (it was never valid). It is
+// safe for concurrent use, since a server's handlers log through it.
 type Writer struct {
+	mu   sync.Mutex
 	w    io.Writer
 	tail []byte // the start of a rune the last write cut off
 }
@@ -60,6 +64,8 @@ func NewWriter(w io.Writer) *Writer {
 // Write filters p and writes it. It reports len(p) on success, as the
 // filtered bytes are fewer by design.
 func (w *Writer) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	buf := p
 	if len(w.tail) > 0 {
 		buf = make([]byte, 0, len(w.tail)+len(p))

@@ -2,9 +2,11 @@ package ui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -233,4 +235,28 @@ func TestHelpFilterMatchesKeys(t *testing.T) {
 	s := h.screen()
 	assert.Contains(t, s, "Copy the selected item's ID")
 	assert.Regexp(t, `1 of \d+`, s)
+}
+
+func TestHelpShowsTheVersion(t *testing.T) {
+	h := newHarness(t)
+	h.m.Version = "v1.2.3"
+	assert.NotContains(t, h.screen(), "v1.2.3", "not on the lists")
+	h.keys("?")
+	head, _, _ := strings.Cut(h.screen(), "\n")
+	assert.Contains(t, head, "v1.2.3")
+	assert.Contains(t, h.m.helpLines()[len(h.m.helpLines())-2], "todotil v1.2.3", "and in About")
+	h.keys("esc")
+	assert.NotContains(t, h.screen(), "v1.2.3")
+
+	// A source build's pseudo-version is cut to fit an 80-column header;
+	// About has it whole.
+	long := "v0.5.3-0.20261221142003-ae9c07ee5a44+dirty"
+	h.m.Version = long
+	h.send(tea.WindowSizeMsg{Width: 80, Height: 30})
+	h.keys("?")
+	head, _, _ = strings.Cut(h.screen(), "\n")
+	assert.Contains(t, head, "v0.5.3-0.")
+	assert.Contains(t, head, "…")
+	assert.LessOrEqual(t, ansi.StringWidth(head), 80)
+	assert.Contains(t, strings.Join(h.m.helpLines(), "\n"), long)
 }

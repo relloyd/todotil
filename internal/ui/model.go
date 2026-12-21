@@ -80,6 +80,8 @@ type Deps struct {
 	// SettingsInvalid and KeysInvalid are set when the file failed to parse;
 	// the app then runs on defaults and won't overwrite the user's file.
 	SettingsInvalid, KeysInvalid bool
+	// Version is the app's, shown on the help screen.
+	Version string
 }
 
 // lineRef maps a rendered list line to a row, or -1 for a spacer.

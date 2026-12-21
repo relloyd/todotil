@@ -550,25 +550,34 @@ func (s *Service) Indent(id string) error {
 	})
 }
 
-// Outdent moves an item up one level, placing it just after its old parent.
+// Outdent moves an open item up one level in its view, placing it just
+// after its old parent. An item whose parent isn't in the same view (a row
+// shown at the top with its parent's title as context) is taken out of its
+// parent where it stands: giving it the parent's parent instead could put it
+// under an item above it in this view, and so indent it.
 func (s *Service) Outdent(id string) error {
 	return s.run("outdent", true, func(t *tx) error {
 		it := t.get(id)
 		if it == nil {
 			return ErrNotFound
 		}
+		if !it.Open() {
+			return ErrNotInView
+		}
 		if it.Parent == "" {
 			return ErrCannotOutdent
 		}
 		p := t.w.Get(it.Parent)
-		if p == nil {
+		if p == nil || p.State != it.State || !p.Open() {
 			it.Parent = ""
 			t.put(it)
 			return nil
 		}
 		it.Parent = p.Parent
 		it.Order = p.Order + 1
-		sibs := t.w.Children(p.Parent)
+		// The siblings it joins are p's in this view, which for a p shown at
+		// the top level aren't all children of p's parent.
+		sibs := t.w.viewSiblings(p)
 		if i := slices.IndexFunc(sibs, func(x *Item) bool { return x.ID == p.ID }); i >= 0 && i+1 < len(sibs) {
 			it.Order = (p.Order + sibs[i+1].Order) / 2
 		}

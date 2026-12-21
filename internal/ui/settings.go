@@ -482,7 +482,8 @@ func (m *Model) helpItems() []helpRow {
 		helpRow{header: "Mouse"},
 		helpRow{text: "Click to select · double-click to open · click a dimmed parent to jump to it · wheel scrolls", st: m.st.text},
 		helpRow{text: "Press " + m.Keys.First(config.SelectMode) + " to release the mouse for text selection (or hold shift/option while dragging).", st: m.st.text},
-		helpRow{header: "Files"},
+		helpRow{header: "About"},
+		helpRow{text: "todotil " + clean(m.Version), st: m.st.text},
 		helpRow{text: tildify(m.Paths.Home), st: m.st.muted},
 	)
 }

@@ -206,7 +206,11 @@ func (m *Model) headerView() string {
 		}
 		right = m.st.muted.Render(fmt.Sprintf("by %s, %s ", m.Settings.History.Sort, dir))
 	case m.mode == modeHelp && m.Version != "":
-		right = m.st.muted.Render("todotil " + clean(m.Version) + " ")
+		// The tabs already say todotil. A long version (a source build's
+		// pseudo-version) is cut to fit; the About section has it whole.
+		if room := m.width - lipgloss.Width(left) - 2; room >= 8 {
+			right = m.st.muted.Render(ansi.Truncate(clean(m.Version), room, "…") + " ")
+		}
 	default:
 		right = m.st.muted.Render(m.Keys.First(config.Help) + " help  " + m.Keys.First(config.OpenSettings) + " settings ")
 	}

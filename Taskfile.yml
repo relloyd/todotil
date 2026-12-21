@@ -96,6 +96,9 @@ tasks:
 
   build:
     desc: Build the binary into ./bin
+    # Up-to-date checks are kept per version, so a new tag or a dirty tree
+    # rebuilds even when no Go file changed.
+    label: build-{{.VERSION}}
     cmds:
       - go build -trimpath -ldflags "{{.LDFLAGS}}" -o {{.BIN_DIR}}/{{.BINARY}} .
     sources:

@@ -86,6 +86,7 @@ internal/config           config.toml, keys.toml (Actions + KeyMap), theme.toml 
                           contexts.toml (the context registry, written under a lock)
 internal/links            URL/Markdown-link detection, page-title fetcher
 internal/fuzzy            filter matching (fuzzy, by word, or exact for key bindings)
+internal/termtext         board text made safe for a terminal: control characters dropped, or escaped in JSON
 internal/ui               Bubble Tea model: model.go (dispatch), render.go, editor.go,
                           detail.go, settings.go (settings + help), filter.go (the / prompt), actions.go,
                           mouse.go, background.go, contexts.go (switcher, per-context state)
@@ -95,7 +96,7 @@ Keep the dependency direction: `ui, cli → todo, store, config, links`.
 `store → todo` for the `Event` type only. `todo` imports nothing from this
 repo. `remote → todo`, `remote/server → remote`, `internal/serve →
 remote/server`, and `cli → serve`. `remotelog → store, remote`;
-`boards → remotelog, creds, store`; `cli, ui → boards`. Nothing under
+`boards → remotelog, creds, store`; `cli, ui → boards, termtext`. Nothing under
 `remote` imports `internal/`.
 
 `todo`, `remote`, `remote/server` and `remote/remotetest` are public, so
@@ -270,6 +271,19 @@ keep their data where it was and nothing is moved. Rules:
   `setStatus` holds only `pmu`.
 - A write whose answer was lost is resent once with the same key; the
   server answers with the original seq.
+
+**Terminal output.** Titles, bodies, notes, agent names, link titles and
+server messages can come from agents, web pages and other machines, so none
+reaches the terminal with control characters in it (ESC starts an escape
+sequence; some terminals act on C1 controls such as U+009B too).
+- The TUI prints board text through `clean` (`termtext.Line`) or
+  `textSegs`, which calls it. The status line cleans whatever it's given.
+  The textarea filters what it holds by itself.
+- The CLI wraps stderr, and the writer `print` hands to text output, in
+  `termtext.Writer`. JSON goes through `termtext.JSONWriter`, which escapes
+  DEL and C1 as `\u00XX` (`encoding/json` escapes only C0), so exports and
+  `--json` stay exact.
+- Only what's printed changes, never the stored data.
 
 **IDs.**
 - New item IDs are 16 random hex characters.

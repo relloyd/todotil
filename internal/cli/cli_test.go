@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -338,4 +339,48 @@ func TestConcurrentClaimNext(t *testing.T) {
 	}
 	wg.Wait()
 	assert.Len(t, got, items)
+}
+
+// TestControlCharactersNeverReachTheTerminal: titles, bodies and agent names
+// can come from other machines, so the CLI drops control characters from
+// text output and escapes them in JSON, without changing the stored data.
+func TestControlCharactersNeverReachTheTerminal(t *testing.T) {
+	const title = "evil\x1b]0;pwned\x07 \u009b31mred\x7f"
+	f := newFixture(t)
+	parent := f.addItems("parent")[0]
+	out := f.ok("add", title+"\n\nbody \x1b[2J line", "--as", "bot\x1b[1m", "--parent", parent)
+	id := out["item"].(map[string]any)["id"].(string)
+
+	bad := func(t *testing.T, where, s string) {
+		t.Helper()
+		for _, c := range []string{"\x1b", "\x07", "\u009b", "\x7f"} {
+			assert.NotContains(t, s, c, "%s holds %q", where, c)
+		}
+	}
+
+	r := f.run("show", id)
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	bad(t, "show", r.stdout)
+	assert.Contains(t, r.stdout, "evil]0;pwned 31mred")
+	assert.Contains(t, r.stdout, "body [2J line")
+
+	r = f.run("show", id, "--json")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	bad(t, "show --json", r.stdout)
+	assert.Equal(t, title, r.json(t)["title"], "JSON keeps the text exactly")
+
+	claim := f.ok("claim", parent, "--as", "bot")["claim"].(string)
+	r = f.run("done", claim)
+	require.Equal(t, ExitOpenChildren, r.code, r.stderr)
+	bad(t, "stderr", r.stderr)
+	assert.Contains(t, r.stderr, "evil]0;pwned")
+
+	r = f.run("export")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	bad(t, "export", r.stdout)
+	file := filepath.Join(t.TempDir(), "export.jsonl")
+	require.NoError(t, os.WriteFile(file, []byte(r.stdout), 0o600))
+	f.ok("context", "new", "copy")
+	f.ok("import", file, "--context", "copy")
+	assert.Equal(t, title, f.ok("show", id, "--context", "copy")["title"], "export round-trips exactly")
 }

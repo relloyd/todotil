@@ -11,6 +11,7 @@ import (
 
 	"github.com/relloyd/todotil/internal/config"
 	"github.com/relloyd/todotil/internal/links"
+	"github.com/relloyd/todotil/internal/termtext"
 	"github.com/relloyd/todotil/todo"
 )
 
@@ -92,15 +93,7 @@ func renderRow(left, right []seg, width int, bg color.Color) string {
 // clean makes text safe for a single line. It drops every control
 // character, C1 included: some terminals act on 8-bit controls such as CSI
 // (U+009B), and text can come from agents and other machines.
-func clean(s string) string {
-	s = strings.ReplaceAll(s, "\t", "  ")
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
-			return -1
-		}
-		return r
-	}, s)
-}
+func clean(s string) string { return termtext.Line(s) }
 
 // textSegs splits text into plain and link segments. With link shortening
 // on, links show their Markdown label or fetched page title.
@@ -132,8 +125,9 @@ func (m *Model) linkLabel(sp links.Span) string {
 	if sp.Label != "" {
 		return sp.Label
 	}
+	// A link title comes from a web page, or from another machine's event.
 	if t, ok := m.board().LinkTitle(sp.URL); ok && t != "" {
-		return t
+		return clean(t)
 	}
 	return sp.URL
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/relloyd/todotil/internal/boards"
 	"github.com/relloyd/todotil/internal/config"
 	"github.com/relloyd/todotil/internal/remotelog"
+	"github.com/relloyd/todotil/internal/termtext"
 	"github.com/relloyd/todotil/todo"
 )
 
@@ -111,6 +112,9 @@ func usagef(format string, a ...any) error { return usageError{fmt.Sprintf(forma
 
 // Run executes args (without the program name) and returns the exit code.
 func Run(env Env, args []string) int {
+	// Everything on stderr is for people, and can quote item titles, agent
+	// names or a server's error message.
+	env.Stderr = termtext.NewWriter(env.Stderr)
 	c := &ctx{env: env}
 	flagArgs := args
 	if i := slices.Index(args, "--"); i >= 0 {
@@ -288,11 +292,11 @@ func parseList(s string, allowJournal bool) (todo.State, error) {
 // print writes v as JSON, or text via the given function.
 func (c *ctx) print(v any, text func(w io.Writer)) error {
 	if c.json {
-		enc := json.NewEncoder(c.env.Stdout)
+		enc := json.NewEncoder(termtext.JSONWriter{W: c.env.Stdout})
 		enc.SetIndent("", "  ")
 		return enc.Encode(v)
 	}
-	text(c.env.Stdout)
+	text(termtext.NewWriter(c.env.Stdout))
 	return nil
 }
 
@@ -357,7 +361,7 @@ func (c *ctx) report(err error) int {
 	if c.json {
 		var out errorJSON
 		out.Error.Code, out.Error.Exit, out.Error.Message, out.Error.Details = name, code, msg, details
-		enc := json.NewEncoder(c.env.Stdout)
+		enc := json.NewEncoder(termtext.JSONWriter{W: c.env.Stdout})
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(out)
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/relloyd/todotil/internal/creds"
 	"github.com/relloyd/todotil/internal/remotelog"
 	"github.com/relloyd/todotil/internal/store"
+	"github.com/relloyd/todotil/internal/termtext"
 	"github.com/relloyd/todotil/remote"
 	"github.com/relloyd/todotil/todo"
 )
@@ -192,7 +193,7 @@ func runExport(c *ctx, args []string) error {
 	}
 	b := c.svc.Board()
 	now := c.now()
-	enc := json.NewEncoder(c.env.Stdout)
+	enc := json.NewEncoder(termtext.JSONWriter{W: c.env.Stdout})
 	if err := enc.Encode(todo.Event{Time: now, Op: todo.OpMeta, Version: store.FormatVersion}); err != nil {
 		return err
 	}

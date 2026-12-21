@@ -183,7 +183,8 @@ func New(d Deps) *Model {
 	}
 	m.refresh()
 	if len(m.Warnings) > 0 {
-		m.status, m.statusKind = strings.Join(m.Warnings, " · "), statusWarn
+		// A warning can quote a server's answer (a refused sign-in).
+		m.status, m.statusKind = clean(strings.Join(m.Warnings, " · ")), statusWarn
 	}
 	return m
 }
@@ -346,7 +347,8 @@ func (m *Model) ensureVisible(t tab) {
 }
 
 func (m *Model) setStatus(kind statusKind, s string) tea.Cmd {
-	m.status, m.statusKind = s, kind
+	// Errors can quote a server, an agent's name or an item's title.
+	m.status, m.statusKind = clean(s), kind
 	m.statusSeq++
 	seq := m.statusSeq
 	d := 4 * time.Second

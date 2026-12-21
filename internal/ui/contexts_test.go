@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -167,4 +168,52 @@ func TestCleanDropsControlCharacters(t *testing.T) {
 	assert.Equal(t, "a[31mb  c", clean("a\x1b[31mb\tc\x07"))
 	assert.Equal(t, "x31my", clean("x\u009b31my"), "8-bit CSI")
 	assert.Equal(t, "café ✓", clean("café ✓"))
+}
+
+// TestControlCharactersStayOffScreen covers the paths that print board text
+// without going through textSegs: link titles (from web pages, or another
+// machine's event) and the status line, and pins the editor's own filtering.
+func TestControlCharactersStayOffScreen(t *testing.T) {
+	const evil = "\x1b]0;owned\x07"
+	h := newHarness(t)
+	require.NoError(t, h.svc.SetLinkTitle("https://example.test/a", "Pwn"+evil+" Page"))
+	_, err := h.svc.Add("read https://example.test/a\n\nbody"+evil+"\ttab", todo.Now, "", todo.Now)
+	require.NoError(t, err)
+	h.m.refresh()
+
+	raw := h.m.View().Content
+	assert.NotContains(t, raw, evil[:3], "link title")
+	assert.NotContains(t, raw, "owned\x07", "BEL ends the app's own hyperlinks, but not this text")
+	assert.Contains(t, h.screen(), "read Pwn]0;owned Page")
+
+	h.keys("e")
+	require.NotNil(t, h.m.editor)
+	assert.Equal(t, "read https://example.test/a\n\nbody]0;owned    tab", h.m.editor.ta.Value(),
+		"the textarea drops control characters itself (and expands tabs)")
+	h.keys("esc")
+
+	h.m.fail(errors.New("refused by " + evil + "server"))
+	assert.Equal(t, "Refused by ]0;ownedserver", h.m.status)
+
+	// The detail view: who created it, and a body line's indent.
+	h.svc.Actor = "bot" + evil
+	_, err = h.svc.Add("by an agent\n\n\r\f- [ ] box", todo.Now, "", todo.Now)
+	require.NoError(t, err)
+	h.svc.Actor = ""
+	h.m.refresh()
+	for h.selectedTitle() != "by an agent" {
+		h.keys("down")
+	}
+	h.keys("enter")
+	raw = h.m.View().Content
+	assert.Contains(t, h.screen(), "by bot]0;owned")
+	assert.NotContains(t, raw, evil[:3], "created by")
+	assert.NotContains(t, raw, "\r", "a body line's indent")
+	assert.NotContains(t, raw, "\f")
+
+	// Startup warnings can quote a server's answer.
+	deps := h.m.Deps
+	deps.Warnings = []string{"sign-in refused: " + evil}
+	m := New(deps)
+	assert.Equal(t, "sign-in refused: ]0;owned", m.status)
 }
